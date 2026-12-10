@@ -1,0 +1,1231 @@
+<!doctype html>
+<html lang="ko">
+<head>
+<meta charset="utf-8">
+<meta name="viewport" content="width=device-width, initial-scale=1">
+<title>약관 검증기 — Word ↔ 화면 글자 대조</title>
+<style>
+  /* 토스풍 다크 테마 — 체크 색(초록·빨강·노랑)은 눈에 띄도록 그대로 유지 */
+  :root { color-scheme:dark;
+          --bg:#101014; --card:#1b1b21; --card2:#24242c; --field:#2a2a33; --line:#2c2c35; --line2:#3a3a45;
+          --ink:#f2f4f6; --ink2:#d1d6db; --sub:#8b95a1; --sub2:#6b7684;
+          --accent:#3182f6; --accent2:#4c94f8; --accentbg:rgba(49,130,246,.16);
+          --ok:#22c55e; --okbg:rgba(34,197,94,.14); --bad:#f04452; --badbg:#fecaca; --warn:#ffb340; }
+  * { box-sizing:border-box; }
+  body { margin:0; background:var(--bg); color:var(--ink); -webkit-font-smoothing:antialiased;
+         font:15px/1.6 "Pretendard","Toss Product Sans",-apple-system,BlinkMacSystemFont,"Apple SD Gothic Neo","Malgun Gothic",sans-serif; letter-spacing:-.01em; }
+  input[type=checkbox] { accent-color:var(--accent); width:16px; height:16px; margin:0; }
+
+  /* 상단 바 + 제목 */
+  .topbar { position:relative; z-index:6; display:flex; align-items:center; gap:28px; height:64px; padding:0 40px; background:rgba(16,16,20,.9); backdrop-filter:blur(12px); border-bottom:1px solid var(--line); }
+  .brand { display:flex; align-items:center; gap:9px; font-weight:800; font-size:19px; letter-spacing:-.03em; color:var(--ink); }
+  .brand i { width:22px; height:22px; border-radius:7px; background:linear-gradient(135deg,#4c94f8,#1b64da); display:inline-flex; align-items:center; justify-content:center; color:#fff; font-style:normal; font-size:13px; font-weight:900; }
+  .topbar nav { display:flex; gap:26px; font-size:15px; font-weight:600; color:var(--sub); } .topbar nav span.on { color:var(--ink); }
+  header { padding:44px 40px 10px; max-width:1200px; }
+  h1 { font-size:40px; line-height:1.25; margin:0 0 12px; font-weight:800; letter-spacing:-.035em; }
+  header p { margin:0; color:var(--sub); font-size:16px; } header p b { color:var(--ink2); }
+  .wrap { padding:20px 40px 32px; }
+
+  /* 카드·입력 */
+  .grid2 { display:grid; grid-template-columns:1fr 1fr; gap:16px; }
+  .card { background:var(--card); border:0; border-radius:20px; padding:22px; }
+  .card h2 { font-size:18px; font-weight:700; margin:0 0 14px; display:flex; align-items:center; gap:10px; letter-spacing:-.02em; }
+  .tag { font-size:12px; font-weight:700; padding:3px 9px; border-radius:8px; background:var(--accentbg); color:var(--accent2); }
+  textarea { width:100%; height:110px; resize:vertical; border:0; border-radius:12px; padding:12px 14px; font:12.5px/1.55 ui-monospace,Menlo,monospace; background:var(--field); color:var(--ink2); outline:none; }
+  textarea:focus, .urlrow input[type=text]:focus, .opts input[type=text]:focus { box-shadow:0 0 0 2px var(--accent); }
+  ::placeholder { color:var(--sub2); }
+  .urlrow { display:flex; gap:8px; align-items:center; margin-bottom:10px; font-size:13px; }
+  .urlrow input[type=text] { flex:1; min-width:0; border:0; border-radius:12px; padding:12px 14px; font:inherit; font-size:14px; background:var(--field); color:var(--ink); outline:none; }
+  .urlrow label { display:flex; gap:6px; align-items:center; white-space:nowrap; color:var(--sub); }
+  .drop { border:1.5px dashed var(--line2); border-radius:12px; padding:14px; text-align:center; color:var(--sub); margin-bottom:10px; cursor:pointer; font-size:14px; transition:.15s; }
+  .drop:hover, .drop.on { border-color:var(--accent); background:var(--accentbg); color:var(--ink2); }
+  .drop b { color:var(--ink); }
+  .stat { font-size:13px; color:var(--sub); margin-top:8px; min-height:20px; }
+  .stat.good { color:var(--ok); } .stat.err { color:var(--bad); }
+  .opts { display:flex; flex-wrap:wrap; gap:10px 22px; align-items:center; margin-top:16px; }
+  .opts label { display:flex; align-items:center; gap:7px; font-size:14px; white-space:nowrap; color:var(--ink2); }
+  .opts input[type=text] { border:0; border-radius:10px; padding:8px 11px; width:120px; font:inherit; font-size:13.5px; background:var(--field); color:var(--ink); outline:none; }
+
+  /* 버튼 */
+  button { font:inherit; font-size:14px; font-weight:600; border:0; background:var(--field); color:var(--ink2); border-radius:12px; padding:9px 15px; cursor:pointer; transition:background .15s, transform .1s; }
+  button:hover:not(:disabled) { background:#353540; } button:active:not(:disabled) { transform:scale(.97); }
+  button.primary { background:var(--accent); color:#fff; font-weight:700; padding:12px 28px; font-size:15px; }
+  button.primary:hover:not(:disabled) { background:#1b64da; }
+  button.picking { background:var(--accent); color:#fff; }
+  button:disabled { opacity:.35; cursor:not-allowed; }
+  .spacer { flex:1; }
+  select { font:inherit; font-size:13.5px; padding:8px 10px; border:0; border-radius:10px; background:var(--field); color:var(--ink2); }
+  #warn { margin-top:14px; font-size:13.5px; color:var(--warn); background:rgba(255,179,64,.08); border-radius:14px; padding:12px 16px; }
+  #warn:empty { display:none; }
+  #warn div + div { margin-top:4px; }
+
+  /* 진행 상황 바 */
+  #summary { position:sticky; top:0; z-index:5; margin-top:18px; display:flex; align-items:center; gap:18px; flex-wrap:wrap;
+             background:rgba(27,27,33,.94); backdrop-filter:blur(14px); border-radius:20px; padding:14px 18px; box-shadow:0 8px 24px rgba(0,0,0,.35); }
+  #verdict { font-size:18px; font-weight:800; padding:7px 16px; border-radius:12px; letter-spacing:-.02em; }
+  #verdict.pass { background:rgba(34,197,94,.16); color:#4ade80; } #verdict.fail { background:rgba(240,68,82,.16); color:#ff6b78; } #verdict.run { background:rgba(250,204,21,.14); color:#facc15; }
+  #prog { width:160px; height:6px; background:var(--field); border-radius:3px; overflow:hidden; } #prog i { display:block; height:100%; width:0; background:var(--accent); transition:width .3s; }
+  .ctl { display:flex; gap:6px; align-items:center; font-size:13px; } .ctl label { display:flex; gap:6px; align-items:center; color:var(--ink2); white-space:nowrap; }
+  .ctl button { padding:8px 13px; font-size:13.5px; } .ctl #btnPlay { background:var(--accent); color:#fff; }
+  #live { flex-basis:100%; display:grid; grid-template-columns:auto 1fr auto; gap:5px 12px; align-items:center; border-top:1px solid var(--line); padding-top:12px; font-size:14px; }
+  #live em { font-style:normal; color:var(--sub); font-size:12.5px; font-weight:600; }
+  #live mark { background:#fecaca; color:#7f1d1d; outline:1px solid #ef4444; border-radius:3px; padding:0 2px; }
+  #live b.cur { background:#fde047; color:#191f28; border-radius:3px; }
+  #live .t { white-space:nowrap; overflow:hidden; text-overflow:ellipsis; background:var(--field); color:var(--ink); border-radius:10px; padding:5px 12px; min-height:30px; }
+  #lvS { grid-row:1 / span 2; grid-column:3; font-weight:800; padding:10px 16px; border-radius:12px; white-space:nowrap; background:var(--field); color:var(--sub); }
+  #lvS.ok { background:rgba(34,197,94,.16); color:#4ade80; } #lvS.bad { background:rgba(240,68,82,.16); color:#ff6b78; }
+  .kv { font-size:12.5px; color:var(--sub); } .kv b { display:block; font-size:17px; color:var(--ink); font-weight:700; letter-spacing:-.02em; }
+  .legend { display:flex; gap:6px; font-size:12px; align-items:center; }
+  .legend i { font-style:normal; padding:2px 7px; border-radius:6px; color:#191f28; font-weight:600; }
+
+  /* 세 패널 */
+  #result { display:grid; grid-template-columns:1.2fr 1fr 320px; gap:14px; margin-top:14px; height:calc(100vh - 230px); min-height:460px; }
+  .pane { background:var(--card); border:0; border-radius:20px; display:flex; flex-direction:column; min-width:0; overflow:hidden; }
+  .pane > h3 { margin:0; padding:12px 16px; font-size:15px; font-weight:700; border-bottom:1px solid var(--line); background:transparent; display:flex; gap:10px; align-items:center; letter-spacing:-.02em; }
+  .pane > h3 small { font-weight:500; color:var(--sub); font-size:12.5px; }
+  .pane > h3 select { padding:5px 8px; font-size:12.5px; }
+  #paneA { flex:1; overflow:auto; padding:22px 0; background:#0b0b0e; position:relative; color:#000; }
+  #paneB { flex:1; border:0; width:100%; background:#fff; }
+  #list { flex:1; overflow:auto; }
+  .pane > h3 .hl { display:flex; gap:6px; align-items:center; font-weight:500; font-size:12.5px; color:var(--sub); white-space:nowrap; }
+  button.sm { font-size:12.5px; padding:5px 10px; border-radius:9px; }
+  .rtabs { padding:0 !important; gap:0 !important; }
+  .rtab { flex:1; border:0; border-radius:0; background:transparent; padding:13px 6px; font-weight:700; font-size:14px; color:var(--sub); border-bottom:2px solid transparent; }
+  .rtab:hover:not(:disabled) { background:transparent; color:var(--ink2); }
+  .rtab.on { color:var(--ink); border-bottom-color:var(--accent); background:transparent; }
+  .rtab small { color:var(--accent2); font-weight:700; margin-left:3px; }
+  #logWrap { flex:1; display:flex; flex-direction:column; min-height:0; } #logWrap.hidden { display:none !important; }
+  .lgf { font-size:13px; color:var(--sub); padding:10px 16px; border-bottom:1px solid var(--line); display:flex; gap:7px; align-items:center; }
+  #log { flex:1; overflow:auto; }
+  #log .lg { padding:11px 16px 11px 14px; border-bottom:1px solid var(--line); cursor:pointer; font-size:13px; border-left:3px solid var(--ok); transition:background .15s; }
+  #log .lg.bad { border-left-color:var(--bad); background:rgba(240,68,82,.07); } #log .lg.cur { background:rgba(250,204,21,.12); } #log .lg:hover { background:var(--card2); }
+  #log .lh { display:flex; justify-content:space-between; gap:8px; margin-bottom:4px; } #log .lg.ok .lh b { color:var(--ok); } #log .lg.bad .lh b { color:#ff6b78; }
+  #log .lh small { color:var(--sub); text-align:right; font-size:12px; }
+  #log .row { color:var(--ink2); word-break:break-all; line-height:1.55; } #log .row em { font-style:normal; color:var(--sub2); margin-right:6px; font-size:11.5px; font-weight:600; }
+  #log .row mark { background:var(--badbg); color:#7f1d1d; outline:1px solid #ef4444; padding:0 1px; border-radius:3px; }
+  #list .it { padding:11px 16px; border-bottom:1px solid var(--line); cursor:pointer; font-size:13px; }
+  #list .it:hover { background:var(--card2); } #list .it.cur { background:rgba(250,204,21,.12); }
+  #list .it .hd { display:flex; gap:7px; align-items:center; margin-bottom:4px; font-weight:700; }
+  .bd { font-size:11px; padding:1px 7px; border-radius:6px; color:#fff; font-weight:700; }
+  .bd.miss { background:#f04452; } .bd.add { background:#7c5cff; } .bd.chg { background:#f59e0b; }
+  #list .row { color:var(--ink2); word-break:break-all; } #list .row em { font-style:normal; color:var(--sub2); margin-right:5px; }
+  #list .row mark { background:var(--badbg); color:#7f1d1d; padding:0 1px; border-radius:3px; }
+  #list .none { padding:40px 16px; text-align:center; color:var(--ok); font-weight:700; }
+  ::-webkit-scrollbar { width:10px; height:10px; } ::-webkit-scrollbar-thumb { background:#3a3a45; border-radius:10px; border:2px solid transparent; background-clip:content-box; } ::-webkit-scrollbar-track { background:transparent; }
+
+  /* Word 원문 렌더링 (용지 모양 — 용지는 흰색 그대로) */
+  .wdoc { transform-origin:0 0; }
+  .wpage { position:relative; background:#fff; margin:0 auto 22px; box-shadow:0 4px 18px rgba(0,0,0,.5); box-sizing:border-box; color:#000;
+           font-family:'Malgun Gothic','Apple SD Gothic Neo',sans-serif; font-size:10pt; line-height:1.2; letter-spacing:0; }
+  .wbody p { margin:0; min-height:1.2em; white-space:pre-wrap; tab-size:4; word-break:keep-all; overflow-wrap:anywhere; }
+  .wpage table.wtbl { border-collapse:collapse; table-layout:fixed; }
+  .wpage table.wtbl td { padding:0 7px; overflow-wrap:anywhere; }
+  .whf { position:absolute; color:#555; opacity:.75; }
+  .whf p { margin:0; white-space:pre-wrap; }
+  .wpage .autonum { color:#1d4ed8; }
+  .wpage .tbx { border:1px dotted #9a968c; padding:4px; margin:4px 0; }
+  .wimg { display:inline-block; width:14px; height:14px; border:1px dashed #aaa; vertical-align:middle; }
+  .hidden { display:none !important; }
+</style>
+<style id="tvcss">
+  .__tv-ok { background:rgba(22,163,74,.14); cursor:pointer; }
+  .__tv-df { background:#fecaca; color:#7f1d1d; outline:1px solid #ef4444; border-radius:2px; cursor:pointer; }
+  .__tv-ig { background:#e5e7eb; color:#6b7280; }
+  .__tv-mk { display:inline-block; font:700 11px/1.5 -apple-system,sans-serif; background:#dc2626; color:#fff; border-radius:3px; padding:0 5px; margin:0 2px; cursor:pointer; vertical-align:middle; white-space:nowrap; max-width:260px; overflow:hidden; text-overflow:ellipsis; }
+  .__tv-cur { outline:3px solid #f59e0b !important; outline-offset:1px; }
+  .__tv-fl { outline:3px solid #2563eb !important; outline-offset:1px; background:#bfdbfe !important; }
+  noscript { display:none !important; }
+  .__tv-root { outline:3px dashed #2563eb !important; outline-offset:4px; }
+  .__tv-hov { outline:3px solid #2563eb !important; outline-offset:2px; background:rgba(37,99,235,.08) !important; cursor:crosshair !important; }
+  .tvbadge { position:absolute; z-index:2147483001; width:16px; height:16px; border-radius:50%; font:700 11px/16px -apple-system,sans-serif; text-align:center; color:#fff; cursor:pointer; box-shadow:0 0 0 2px #fff, 0 1px 3px rgba(0,0,0,.3); animation:tvpop .35s ease; }
+  .tvbadge.inl { position:relative !important; display:inline-block; vertical-align:middle; width:15px; height:15px; line-height:15px; font-size:10px; margin:0 3px 0 0; text-indent:0; }
+  .tvbadge.ok { background:#16a34a; } .tvbadge.bad { background:#dc2626; }
+  @keyframes tvpop { from { transform:scale(2.2); opacity:0; } to { transform:scale(1); opacity:1; } }
+  .tvruler { position:absolute; left:0; right:0; pointer-events:none; z-index:2147483000; background:rgba(250,204,21,.16); border-top:2px solid #f59e0b; border-bottom:2px solid #f59e0b; transition:top .25s ease, height .25s ease; }
+  .__tv-ok, .__tv-df { transition:background-color .3s, opacity .3s; }
+  .__tv-p { background:transparent !important; color:inherit !important; outline:none !important; opacity:.35; }
+  .__tv-mk.__tv-p { display:none; }
+  .__tv-now { background:#fde047 !important; outline:2px solid #eab308 !important; opacity:1 !important; }
+  .__tv-df.__tv-now, .__tv-mk.__tv-now { background:#ef4444 !important; color:#fff !important; outline:3px solid #991b1b !important; }
+</style>
+</head>
+<body>
+<div class="topbar">
+  <div class="brand"><i>✓</i>약관 검증기</div>
+  <span class="spacer"></span>
+  <nav><span>모든 처리는 이 컴퓨터 안에서만</span></nav>
+</div>
+<header>
+  <h1>Word 원문과 화면, 한 문장씩 대조해요</h1>
+  <p>Word 원문과 실제 화면의 글자를 <b>문장 단위로 하나씩</b> 맞춰 봐요. 판정은 AI나 OCR 없이 <b>글자 완전 일치 비교</b>로만 내려요.</p>
+</header>
+<div class="wrap">
+  <div class="grid2">
+    <div class="card">
+      <h2><span class="tag">원문</span> Word</h2>
+      <div class="drop" id="dropW"><b>.docx 파일</b>을 끌어놓거나 클릭해서 선택<input type="file" id="fileW" accept=".docx" hidden></div>
+      <textarea id="textW" placeholder="또는 Word에서 본문을 복사(Ctrl+A → Ctrl+C)해 여기에 붙여넣기"></textarea>
+      <div class="stat" id="statW"></div>
+    </div>
+    <div class="card">
+      <h2><span class="tag">화면</span> HTML</h2>
+      <div class="urlrow">
+        <input type="text" id="urlH" placeholder="https://… 약관 페이지 주소 입력 후 Enter">
+        <button id="btnUrl">URL 불러오기</button>
+        <label title="사내 개발/스테이징 서버의 자체 서명 인증서 오류를 무시"><input type="checkbox" id="oInsecure"> 인증서 무시</label>
+      </div>
+      <div class="drop" id="dropH"><b>.html 파일</b>을 끌어놓거나 클릭해서 선택<input type="file" id="fileH" accept=".html,.htm,.txt" hidden></div>
+      <textarea id="textH" placeholder="또는 HTML 코드 붙여넣기 (개발자도구 → 약관 영역 요소 우클릭 → Copy → Copy outerHTML)"></textarea>
+      <div class="stat" id="statH"></div>
+    </div>
+  </div>
+  <div class="card opts">
+    <label><input type="checkbox" id="oWs" checked> 공백·줄바꿈 차이 무시</label>
+    <label><input type="checkbox" id="oUni" checked title="“ ” ‘ ’ → &quot; ' / ㆍ・ → · / – — → - / 전각 영숫자 → 반각"> 유사 문자 통일 (따옴표·가운뎃점·대시·전각)</label>
+    <label><input type="checkbox" id="oNum" checked> Word 자동번호 포함</label>
+    <label><input type="checkbox" id="oHid" checked> 화면의 숨김 요소 제외</label>
+    <label>무시할 문자 <input type="text" id="oIgn" placeholder="예: •*□"></label>
+    <label title="화면 중 약관 영역만 비교 (예: .terms-content, #modal). 비우면 화면 전체">비교 범위 <input type="text" id="oSel" placeholder="CSS 선택자 (비우면 전체)" style="width:190px"></label>
+    <button id="btnPick" title="검증 실행 후, 오른쪽 화면에서 약관 영역을 클릭해 범위로 지정">🎯 화면에서 범위 클릭</button>
+    <span class="spacer"></span>
+    <button id="btnSample">예시 불러오기</button>
+    <button class="primary" id="btnRun">검증 실행</button>
+  </div>
+  <div id="warn"></div>
+
+  <div id="summary" class="hidden">
+    <div id="verdict"></div>
+    <div class="kv">Word 비교 글자<b id="sA">0</b></div>
+    <div class="kv">화면 비교 글자<b id="sB">0</b></div>
+    <div class="kv">일치 글자<b id="sEq">0</b></div>
+    <div class="kv">불일치<b id="sDf">0</b></div>
+    <div class="kv">자체 검증<b id="sChk">-</b></div>
+    <div id="prog"><i></i></div><span class="kv" id="lineNo"></span>
+    <div class="legend"><i style="background:#fde047">지금 비교 중</i><i style="background:#bbf7d0;color:#14532d">일치 확인</i><i style="background:#fecaca;color:#7f1d1d">불일치</i><i style="background:#e5e7eb">규칙상 무시</i><i style="background:#3a3a45;color:#8b95a1">아직 안 봄</i></div>
+    <span class="spacer"></span>
+    <div class="ctl">
+      <button id="btnPlay">⏸ 일시정지</button>
+      <select id="speed" title="문장 하나를 보여주는 시간 (긴 문장은 더 길게)"><option value="3000">아주 천천히 (약 3초/문장)</option><option value="1500" selected>천천히 (약 1.5초/문장)</option><option value="800">보통 (약 0.8초/문장)</option><option value="300">빠르게</option><option value="80">매우 빠르게</option></select>
+      <label title="불일치를 발견할 때마다 멈추고, ▶ 계속을 눌러야 진행"><input type="checkbox" id="oStop" checked> 불일치에서 멈춤</label>
+      <button id="btnSkip">즉시 완료</button><button id="btnReplay">↺ 처음부터</button>
+      <span style="width:8px"></span>
+      <button id="btnPrev">◀ 이전</button><button id="btnNext">다음 ▶</button>
+    </div>
+    <div id="live">
+      <em>Word</em><span class="t" id="lvA"></span><span id="lvS">대기</span>
+      <em>화면</em><span class="t" id="lvB"></span>
+    </div>
+  </div>
+  <div id="result" class="hidden">
+    <div class="pane"><h3>Word 원문 <small>글자를 클릭하면 화면 쪽 같은 위치로 이동</small><span class="spacer"></span><select id="wzoom" title="Word 용지 배율" style="font:inherit;font-size:12px;padding:2px 4px;border:1px solid var(--line);border-radius:6px"><option value="fit" selected>폭 맞춤</option><option value="0.75">75%</option><option value="0.9">90%</option><option value="1">100%</option><option value="1.25">125%</option></select></h3><div id="paneA"></div></div>
+    <div class="pane"><h3>화면 <small>입력한 URL·HTML 그대로</small><span class="spacer"></span><label class="hl" title="사이트의 스크립트를 실행해 실제 화면에 가깝게 띄웁니다. 팝업 버튼 등도 눌러볼 수 있습니다."><input type="checkbox" id="oJs" checked> 사이트 스크립트 실행</label><button class="sm" id="btnReload" title="화면을 처음 상태로 다시 불러온 뒤 대조">화면 새로고침</button></h3><iframe id="paneB" sandbox="allow-same-origin"></iframe></div>
+    <div class="pane"><h3 class="rtabs"><button class="rtab on" data-t="log">문장별 대조 기록 <small id="logCnt"></small></button><button class="rtab" data-t="list">불일치 <small id="listCnt"></small></button></h3>
+      <div id="logWrap"><label class="lgf"><input type="checkbox" id="logBad"> 불일치 문장만 보기</label><div id="log"></div></div>
+      <div id="list" class="hidden"></div></div>
+  </div>
+</div>
+
+<script>
+'use strict';
+const $ = id => document.getElementById(id);
+const kids = (el, n) => el ? [...el.children].filter(c => c.localName === n) : [];
+const kid = (el, n) => kids(el, n)[0];
+const wv = el => el ? el.getAttribute('w:val') : null;
+
+/* ───────────── 1. DOCX 읽기 (의존성 없음) ───────────── */
+async function unzip(buf) {
+  const dv = new DataView(buf), u8 = new Uint8Array(buf), td = new TextDecoder();
+  let e = -1;
+  for (let i = u8.length - 22; i >= Math.max(0, u8.length - 65557); i--) if (dv.getUint32(i, true) === 0x06054b50) { e = i; break; }
+  if (e < 0) throw new Error('docx(zip) 형식이 아닙니다. 구형 .doc 파일은 Word에서 .docx로 다시 저장해 주세요.');
+  const cnt = dv.getUint16(e + 10, true); let p = dv.getUint32(e + 16, true); const files = {};
+  for (let n = 0; n < cnt && dv.getUint32(p, true) === 0x02014b50; n++) {
+    const method = dv.getUint16(p + 10, true), csz = dv.getUint32(p + 20, true), nl = dv.getUint16(p + 28, true),
+          xl = dv.getUint16(p + 30, true), cl = dv.getUint16(p + 32, true), lo = dv.getUint32(p + 42, true);
+    files[td.decode(u8.subarray(p + 46, p + 46 + nl))] = { method, csz, lo };
+    p += 46 + nl + xl + cl;
+  }
+  return async name => {
+    const f = files[name]; if (!f) return null;
+    const nl = dv.getUint16(f.lo + 26, true), xl = dv.getUint16(f.lo + 28, true), s = f.lo + 30 + nl + xl;
+    const data = u8.subarray(s, s + f.csz);
+    if (f.method === 0) return td.decode(data);
+    if (f.method !== 8) throw new Error('지원하지 않는 압축 방식입니다.');
+    return await new Response(new Blob([data]).stream().pipeThrough(new DecompressionStream('deflate-raw'))).text();
+  };
+}
+
+const KO_GANADA = '가나다라마바사아자차카타파하', KO_CHO = 'ㄱㄴㄷㄹㅁㅂㅅㅇㅈㅊㅋㅌㅍㅎ', KO_DIG = '영일이삼사오육칠팔구';
+const KO_CNT = ['', '하나', '둘', '셋', '넷', '다섯', '여섯', '일곱', '여덟', '아홉', '열'];
+function roman(n) { const t = [[1000,'M'],[900,'CM'],[500,'D'],[400,'CD'],[100,'C'],[90,'XC'],[50,'L'],[40,'XL'],[10,'X'],[9,'IX'],[5,'V'],[4,'IV'],[1,'I']]; let s = ''; for (const [v, r] of t) while (n >= v) { s += r; n -= v; } return s; }
+function alpha(n) { const c = String.fromCharCode(65 + (n - 1) % 26); return c.repeat(Math.floor((n - 1) / 26) + 1); }
+function koLegal(n) { if (n <= 0 || n > 99) return String(n); const t = Math.floor(n / 10), o = n % 10; return (t ? (t > 1 ? KO_DIG[t] : '') + '십' : '') + (o ? KO_DIG[o] : ''); }
+function numFmt(n, f, unsupported) {
+  switch (f) {
+    case 'decimal': return String(n);
+    case 'decimalZero': return String(n).padStart(2, '0');
+    case 'upperLetter': return alpha(n);
+    case 'lowerLetter': return alpha(n).toLowerCase();
+    case 'upperRoman': return roman(n);
+    case 'lowerRoman': return roman(n).toLowerCase();
+    case 'decimalEnclosedCircle': return n >= 1 && n <= 20 ? String.fromCharCode(0x2460 + n - 1) : String(n);
+    case 'decimalEnclosedParen': return n >= 1 && n <= 20 ? String.fromCharCode(0x2474 + n - 1) : '(' + n + ')';
+    case 'decimalFullWidth': return String(n).replace(/\d/g, d => String.fromCharCode(0xFF10 + +d));
+    case 'ganada': return KO_GANADA[(n - 1) % 14];
+    case 'chosung': return KO_CHO[(n - 1) % 14];
+    case 'koreanDigital': return String(n).replace(/\d/g, d => KO_DIG[+d]);
+    case 'koreanLegal': case 'koreanDigital2': return koLegal(n);
+    case 'koreanCounting': return KO_CNT[n] || String(n);
+    case 'none': return '';
+    default: unsupported.add(f); return String(n);
+  }
+}
+
+const TW = 15; // twips → px (1440 twips = 1 inch = 96px)
+const HL = { yellow: '#ffff00', green: '#00ff00', cyan: '#00ffff', magenta: '#ff00ff', blue: '#0000ff', red: '#ff0000', darkBlue: '#000080', darkCyan: '#008080', darkGreen: '#008000', darkMagenta: '#800080', darkRed: '#800000', darkYellow: '#808000', darkGray: '#808080', lightGray: '#c0c0c0', black: '#000000', white: '#ffffff' };
+function fontStack(f) {
+  if (!f) return null;
+  if (/맑은|malgun/i.test(f)) return "'Malgun Gothic','Apple SD Gothic Neo',sans-serif";
+  if (/바탕|batang|명조|myeongjo|궁서|gungsuh|serif/i.test(f)) return `'${f}','Batang','AppleMyungjo','Nanum Myeongjo',serif`;
+  if (/굴림|gulim|돋움|dotum|고딕|gothic/i.test(f)) return `'${f}','Apple SD Gothic Neo','Malgun Gothic',sans-serif`;
+  return `'${f}','Apple SD Gothic Neo','Malgun Gothic',sans-serif`;
+}
+async function parseDocx(buf) {
+  const read = await unzip(buf);
+  const docXml = await read('word/document.xml');
+  if (!docXml) throw new Error('word/document.xml 이 없습니다. Word 문서가 맞는지 확인해 주세요.');
+  const px = s => new DOMParser().parseFromString(s, 'application/xml');
+  const doc = px(docXml);
+  const info = { paras: 0, tables: 0, autonum: 0, footnotes: 0, syms: 0, tbx: 0, pages: 1, unsupported: new Set() };
+  const on = el => !!el && !['0', 'false', 'none', 'off'].includes(wv(el));
+  const tw = v => v == null ? null : (+v) / TW;
+
+  /* 스타일 */
+  const styles = {}; let defP = null, defR = null, defPara = null, defTbl = null;
+  const styXml = await read('word/styles.xml');
+  if (styXml) {
+    const sd = px(styXml).documentElement, dd = kid(sd, 'docDefaults');
+    defR = kid(kid(dd, 'rPrDefault'), 'rPr'); defP = kid(kid(dd, 'pPrDefault'), 'pPr');
+    for (const s of kids(sd, 'style')) {
+      const id = s.getAttribute('w:styleId'), type = s.getAttribute('w:type'), pPr = kid(s, 'pPr'), np = kid(pPr, 'numPr');
+      styles[id] = { type, based: wv(kid(s, 'basedOn')), pPr, rPr: kid(s, 'rPr'), tblPr: kid(s, 'tblPr'),
+        numId: np ? wv(kid(np, 'numId')) : null, ilvl: np && kid(np, 'ilvl') ? +wv(kid(np, 'ilvl')) : null };
+      if (s.getAttribute('w:default') === '1') { if (type === 'paragraph') defPara = id; if (type === 'table') defTbl = id; }
+    }
+  }
+  const chain = id => { const out = []; for (let i = 0; id && styles[id] && i < 12; i++) { out.unshift(styles[id]); id = styles[id].based; } return out; };
+  const styleNum = id => { let numId = null, ilvl = null; for (const s of chain(id).reverse()) { if (numId == null && s.numId != null) numId = s.numId; if (ilvl == null && s.ilvl != null) ilvl = s.ilvl; } return { numId, ilvl }; };
+
+  function applyR(o, rPr) {
+    if (!rPr) return o;
+    for (const c of rPr.children) switch (c.localName) {
+      case 'b': o.b = on(c) || (c.getAttribute('w:val') == null); break;
+      case 'i': o.i = on(c) || (c.getAttribute('w:val') == null); break;
+      case 'u': o.u = wv(c) !== 'none'; break;
+      case 'strike': case 'dstrike': o.s = on(c) || (c.getAttribute('w:val') == null); break;
+      case 'sz': o.sz = +wv(c) / 2; break;
+      case 'color': { const v = wv(c); o.color = v && v !== 'auto' ? '#' + v : null; break; }
+      case 'rFonts': { const f = c.getAttribute('w:eastAsia') || c.getAttribute('w:ascii') || c.getAttribute('w:hAnsi'); if (f) o.font = f; break; }
+      case 'highlight': o.hl = HL[wv(c)] || null; break;
+      case 'shd': { const f = c.getAttribute('w:fill'); if (f && f !== 'auto') o.bg = '#' + f; break; }
+      case 'vertAlign': o.va = wv(c); break;
+      case 'vanish': o.hidden = on(c) || (c.getAttribute('w:val') == null); break;
+      case 'caps': o.caps = on(c) || (c.getAttribute('w:val') == null); break;
+      case 'spacing': o.ls = +wv(c) / TW; break;
+    }
+    return o;
+  }
+  function applyP(o, pPr) {
+    if (!pPr) return o;
+    for (const c of pPr.children) switch (c.localName) {
+      case 'jc': o.jc = wv(c); break;
+      case 'ind': {
+        const g = a => c.getAttribute('w:' + a);
+        if (g('left') != null || g('start') != null) o.left = tw(g('left') ?? g('start'));
+        if (g('right') != null || g('end') != null) o.right = tw(g('right') ?? g('end'));
+        if (g('firstLine') != null) { o.first = tw(g('firstLine')); }
+        if (g('hanging') != null) { o.first = -tw(g('hanging')); }
+        break;
+      }
+      case 'spacing': {
+        const g = a => c.getAttribute('w:' + a);
+        if (g('before') != null) o.before = tw(g('before'));
+        if (g('after') != null) o.after = tw(g('after'));
+        if (g('line') != null) { o.line = +g('line'); o.rule = g('lineRule') || 'auto'; }
+        break;
+      }
+      case 'shd': { const f = c.getAttribute('w:fill'); if (f && f !== 'auto') o.bg = '#' + f; break; }
+      case 'pageBreakBefore': o.pbb = on(c) || (c.getAttribute('w:val') == null); break;
+    }
+    return o;
+  }
+  const baseR = applyR({ sz: 10, font: null }, defR);
+  const baseP = applyP({ jc: 'left', left: 0, right: 0, first: 0, before: 0, after: 0, line: 240, rule: 'auto' }, defP);
+  function runCss(o) {
+    const s = [];
+    if (o.font) s.push(`font-family:${fontStack(o.font)}`);
+    if (o.sz) s.push(`font-size:${o.sz}pt`);
+    if (o.b) s.push('font-weight:700'); if (o.i) s.push('font-style:italic');
+    const deco = [o.u && 'underline', o.s && 'line-through'].filter(Boolean); if (deco.length) s.push('text-decoration:' + deco.join(' '));
+    if (o.color) s.push('color:' + o.color);
+    if (o.hl || o.bg) s.push('background:' + (o.hl || o.bg));
+    if (o.va === 'superscript') s.push('vertical-align:super;font-size:' + (o.sz * .65) + 'pt');
+    if (o.va === 'subscript') s.push('vertical-align:sub;font-size:' + (o.sz * .65) + 'pt');
+    if (o.caps) s.push('text-transform:uppercase');
+    if (o.ls) s.push(`letter-spacing:${o.ls}px`);
+    return s.join(';');
+  }
+
+  /* 번호 */
+  const abstracts = {}, nums = {};
+  const parseLvl = l => ({ start: +(wv(kid(l, 'start')) ?? 1), fmt: wv(kid(l, 'numFmt')) || 'decimal', text: wv(kid(l, 'lvlText')) ?? '', lgl: !!kid(l, 'isLgl'), pPr: kid(l, 'pPr'), rPr: kid(l, 'rPr'), suff: wv(kid(l, 'suff')) || 'tab' });
+  const numXml = await read('word/numbering.xml');
+  if (numXml) {
+    const nd = px(numXml).documentElement;
+    for (const a of kids(nd, 'abstractNum')) { const o = {}; for (const l of kids(a, 'lvl')) o[+l.getAttribute('w:ilvl')] = parseLvl(l); abstracts[a.getAttribute('w:abstractNumId')] = o; }
+    for (const n of kids(nd, 'num')) {
+      const ov = {};
+      for (const o of kids(n, 'lvlOverride')) { const so = kid(o, 'startOverride'), l = kid(o, 'lvl'); ov[+o.getAttribute('w:ilvl')] = { start: so ? +wv(so) : null, lvl: l ? parseLvl(l) : null }; }
+      nums[n.getAttribute('w:numId')] = { abs: wv(kid(n, 'abstractNumId')), ov };
+    }
+  }
+  const cstate = {};
+  function lvlDef(numId, ilvl) { const num = nums[numId]; if (!num) return null; const abs = abstracts[num.abs]; if (!abs) return null; return (num.ov[ilvl] && num.ov[ilvl].lvl) || abs[ilvl] || null; }
+  function label(numId, ilvl) {
+    const num = nums[numId]; if (!num) return null; const abs = abstracts[num.abs]; if (!abs) return null;
+    const lvlOf = i => (num.ov[i] && num.ov[i].lvl) || abs[i]; const L = lvlOf(ilvl); if (!L) return null;
+    const st = cstate[num.abs] || (cstate[num.abs] = { c: [], ap: {} }), key = numId + ':' + ilvl;
+    if (num.ov[ilvl] && num.ov[ilvl].start != null && !st.ap[key]) { st.c[ilvl] = num.ov[ilvl].start - 1; st.ap[key] = 1; }
+    if (st.c[ilvl] == null) st.c[ilvl] = L.start - 1;
+    st.c[ilvl]++;
+    for (let j = ilvl + 1; j < 9; j++) st.c[j] = null;
+    for (let j = 0; j < ilvl; j++) if (st.c[j] == null) { const l = lvlOf(j); st.c[j] = l ? l.start : 1; }
+    if (L.fmt === 'bullet') { const c = L.text.codePointAt(0); return (!L.text || (c >= 0xE000 && c <= 0xF8FF)) ? '•' : L.text; }
+    return L.text.replace(/%(\d)/g, (m, d) => { const j = d - 1, l = lvlOf(j) || L; return numFmt(st.c[j] ?? 1, (L.lgl && j !== ilvl) ? 'decimal' : l.fmt, info.unsupported); });
+  }
+
+  /* 본문 렌더링 */
+  const SKIP = new Set(['pPr', 'rPr', 'del', 'moveFrom', 'Fallback', 'instrText', 'delText', 'endnoteReference', 'annotationRef', 'commentReference', 'tblPr', 'tblGrid', 'trPr', 'tcPr', 'sectPr', 'lastRenderedPageBreak']);
+  let pageBreakPending = false;
+  function inline(node, out, rs) {
+    for (const c of node.children) {
+      const n = c.localName;
+      if (SKIP.has(n)) continue;
+      if (n === 't') out.append(c.textContent);
+      else if (n === 'tab' || n === 'ptab') out.append('\t');
+      else if (n === 'br' || n === 'cr') { if (c.getAttribute('w:type') === 'page') pageBreakPending = true; else out.append(document.createElement('br')); }
+      else if (n === 'noBreakHyphen') out.append('-');
+      else if (n === 'softHyphen') {}
+      else if (n === 'sym') { info.syms++; out.append('�'); }
+      else if (n === 'footnoteReference') info.footnotes++;
+      else if (n === 'drawing' && !c.querySelector('*|txbxContent')) { const im = document.createElement('span'); im.className = 'wimg'; im.textContent = ''; out.append(im); }
+      else if (n === 'txbxContent') { info.tbx++; const d = document.createElement('div'); d.className = 'tbx'; block(c, d, false); out.append(d); }
+      else if (n === 'r') {
+        const rp = kid(c, 'rPr'), o = { ...rs };
+        for (const s of chain(wv(kid(rp, 'rStyle')))) applyR(o, s.rPr);
+        applyR(o, rp);
+        if (o.hidden) continue;
+        const sp = document.createElement('span'); const css = runCss(o); if (css) sp.style.cssText = css;
+        inline(c, sp, o); if (sp.childNodes.length) out.append(sp);
+      }
+      else inline(c, out, rs);
+    }
+  }
+  function para(p, out) {
+    info.paras++;
+    const pPr = kid(p, 'pPr'), sid = wv(kid(pPr, 'pStyle')) || defPara, sch = chain(sid);
+    const po = { ...baseP }, ro = { ...baseR };
+    for (const s of sch) { applyP(po, s.pPr); applyR(ro, s.rPr); }
+    const np = kid(pPr, 'numPr'), sn = styleNum(sid);
+    const numId = np && kid(np, 'numId') ? wv(kid(np, 'numId')) : sn.numId;
+    const ilvl = np && kid(np, 'ilvl') ? +wv(kid(np, 'ilvl')) : (sn.ilvl ?? 0);
+    const L = numId != null && numId !== '0' ? lvlDef(numId, ilvl) : null;
+    if (L) applyP(po, L.pPr);
+    applyP(po, pPr);
+    if (po.pbb) pageBreakPending = true;
+    if (pageBreakPending && out.__page) { pageBreakPending = false; out = out.__page(); }
+    const el = document.createElement('p');
+    const css = [`text-align:${({ both: 'justify', distribute: 'justify', center: 'center', right: 'right', end: 'right' })[po.jc] || 'left'}`,
+      `margin:${po.before}px ${po.right}px ${po.after}px ${po.left}px`, `text-indent:${po.first}px`];
+    css.push(po.rule === 'auto' ? `line-height:${(po.line / 240 * 1.2).toFixed(3)}` : `line-height:${po.line / TW}px`);
+    if (po.bg) css.push('background:' + po.bg);
+    const pcss = runCss(ro); el.style.cssText = css.join(';') + (pcss ? ';' + pcss : '');
+    if (L) {
+      const lb = label(numId, ilvl);
+      if (lb) {
+        info.autonum++; const lo = applyR({ ...ro }, L.rPr);
+        const s = document.createElement('span'); s.className = 'autonum'; s.title = 'Word 자동번호(재현값)'; s.textContent = lb + ' ';
+        s.style.cssText = runCss(lo) + (po.first < 0 ? `;display:inline-block;text-indent:0;min-width:${-po.first}px` : ';margin-right:.4em');
+        el.append(s);
+      }
+    }
+    inline(p, el, ro);
+    out.append(el);
+    // 실제 Word가 마지막 저장 때 나눈 페이지: 단락 맨 앞에 표시된 경우만 반영
+    return el;
+  }
+  const bcss = b => {
+    if (!b) return null; const v = wv(b);
+    if (!v || v === 'nil' || v === 'none') return 'none';
+    const w = Math.max(1, (+(b.getAttribute('w:sz') || 4)) / 8 * 1.333), col = b.getAttribute('w:color'), c = col && col !== 'auto' ? '#' + col : '#000';
+    const st = v === 'double' ? 'double' : /dot/.test(v) ? 'dotted' : /dash/.test(v) ? 'dashed' : 'solid';
+    return `${st === 'double' ? Math.max(3, w) : w.toFixed(2)}px ${st} ${c}`;
+  };
+  function table(t, out) {
+    info.tables++;
+    const tblPr = kid(t, 'tblPr'), tsc = chain(wv(kid(tblPr, 'tblStyle')) || defTbl);
+    const bd = {}; const readB = el => { if (el) for (const c of el.children) bd[c.localName] = c; };
+    for (const s of tsc) readB(kid(s.tblPr, 'tblBorders')); readB(kid(tblPr, 'tblBorders'));
+    const B = k => bcss(bd[k] || (k === 'left' ? bd.start : k === 'right' ? bd.end : null));
+    const tb = document.createElement('table'); tb.className = 'wtbl';
+    const grid = kids(kid(t, 'tblGrid'), 'gridCol').map(g => +(g.getAttribute('w:w') || 0) / TW);
+    if (grid.length) { const cg = document.createElement('colgroup'); for (const w of grid) { const c = document.createElement('col'); c.style.width = w + 'px'; cg.append(c); } tb.append(cg); tb.style.width = grid.reduce((a, b) => a + b, 0) + 'px'; }
+    const jc = wv(kid(tblPr, 'jc')); if (jc === 'center') tb.style.margin = '0 auto'; else if (jc === 'right' || jc === 'end') tb.style.marginLeft = 'auto';
+    const ti = kid(tblPr, 'tblInd'); if (ti && jc !== 'center') tb.style.marginLeft = tw(ti.getAttribute('w:w')) + 'px';
+    const rows = kids(t, 'tr'), open = {};
+    rows.forEach((r, ri) => {
+      const tr = document.createElement('tr'), trh = kid(kid(r, 'trPr'), 'trHeight'); if (trh) tr.style.height = tw(wv(trh)) + 'px';
+      let col = +(wv(kid(kid(r, 'trPr'), 'gridBefore')) || 0);
+      const cells = kids(r, 'tc');
+      cells.forEach((c, ci) => {
+        const pr = kid(c, 'tcPr'), span = +(wv(kid(pr, 'gridSpan')) || 1), vm = kid(pr, 'vMerge');
+        if (vm && wv(vm) !== 'restart' && open[col]) {
+          const host = open[col]; host.rowSpan++;
+          if (c.textContent.trim()) block(c, host, false); // 병합된 칸에 글자가 있으면 잃지 않도록 위 칸에 붙임
+          const lastRow = ri === rows.length - 1; if (lastRow) host.style.borderBottom = B('bottom') || '';
+          col += span; return;
+        }
+        const td = document.createElement('td'); if (span > 1) td.colSpan = span;
+        const lastCol = col + span >= (grid.length || cells.length), css = [];
+        css.push('border-top:' + (B(ri === 0 ? 'top' : 'insideH') || 'none'));
+        css.push('border-bottom:' + (B(ri === rows.length - 1 ? 'bottom' : 'insideH') || 'none'));
+        css.push('border-left:' + (B(col === 0 ? 'left' : 'insideV') || 'none'));
+        css.push('border-right:' + (B(lastCol ? 'right' : 'insideV') || 'none'));
+        const tcb = kid(pr, 'tcBorders');
+        if (tcb) for (const b of tcb.children) { const side = ({ start: 'left', end: 'right' })[b.localName] || b.localName; if (['top', 'bottom', 'left', 'right'].includes(side)) css.push(`border-${side}:${bcss(b)}`); }
+        const shd = kid(pr, 'shd'), fill = shd && shd.getAttribute('w:fill'); if (fill && fill !== 'auto') css.push('background:#' + fill);
+        const va = wv(kid(pr, 'vAlign')); css.push('vertical-align:' + (va === 'center' ? 'middle' : va === 'bottom' ? 'bottom' : 'top'));
+        td.style.cssText = css.join(';');
+        if (vm) open[col] = td; else delete open[col];
+        block(c, td, false); tr.append(td); col += span;
+      });
+      tb.append(tr);
+    });
+    out.append(tb);
+  }
+  function block(node, out, top) {
+    for (const c of node.children) {
+      const n = c.localName;
+      if (n === 'p') {
+        if (top && out.__page && c.querySelector('*|lastRenderedPageBreak')) {
+          // 단락 첫 글자보다 앞에 있으면 Word가 그 단락에서 새 페이지를 시작한 것
+          const all = [...c.getElementsByTagName('*')]; const lr = all.findIndex(e => e.localName === 'lastRenderedPageBreak'), ft = all.findIndex(e => e.localName === 't' && e.textContent);
+          if (lr >= 0 && (ft < 0 || lr < ft)) pageBreakPending = true;
+        }
+        para(c, out);
+        const sp = kid(kid(c, 'pPr'), 'sectPr'); if (top && sp) pageBreakPending = true;
+      }
+      else if (n === 'tbl') { if (pageBreakPending && out.__page) { pageBreakPending = false; out = out.__page(); } table(c, out); }
+      else if (n === 'AlternateContent') { const ch = kid(c, 'Choice') || c.children[0]; if (ch) block(ch, out, top); }
+      else if (['sdt', 'sdtContent', 'customXml', 'ins', 'moveTo', 'smartTag'].includes(n)) block(c, out, top);
+      if (top && out.__cur) out = out.__cur();
+    }
+  }
+
+  /* 용지·머리글·바닥글 */
+  const body = kid(doc.documentElement, 'body');
+  if (!body) throw new Error('문서 본문을 찾지 못했습니다.');
+  const sect = kid(body, 'sectPr'), pgSz = kid(sect, 'pgSz'), pgMar = kid(sect, 'pgMar');
+  const pg = { w: tw(pgSz && pgSz.getAttribute('w:w')) || 794, h: tw(pgSz && pgSz.getAttribute('w:h')) || 1123 };
+  const mg = k => tw(pgMar && pgMar.getAttribute('w:' + k));
+  const mar = { t: mg('top') ?? 96, r: mg('right') ?? 96, b: mg('bottom') ?? 96, l: mg('left') ?? 96, h: mg('header') ?? 48, f: mg('footer') ?? 48 };
+  const rels = {}; const relXml = await read('word/_rels/document.xml.rels');
+  if (relXml) for (const r of px(relXml).documentElement.children) rels[r.getAttribute('Id')] = r.getAttribute('Target');
+  async function hf(kind) {
+    const refs = sect ? kids(sect, kind + 'Reference') : []; const ref = refs.find(r => r.getAttribute('w:type') === 'default') || refs[0];
+    if (!ref) return null; const target = rels[ref.getAttributeNS('http://schemas.openxmlformats.org/officeDocument/2006/relationships', 'id') || ref.getAttribute('r:id')];
+    if (!target) return null; const x = await read('word/' + target.replace(/^\/?word\//, '')); if (!x) return null;
+    const d = document.createElement('div'); block(px(x).documentElement, d, false); return d.textContent.trim() ? d : null;
+  }
+  const hdr = await hf('header'), ftr = await hf('footer');
+  const root = document.createElement('div'); root.className = 'wdoc'; root.dataset.pw = pg.w;
+  let pageBody = null;
+  function newPage() {
+    const pgEl = document.createElement('div'); pgEl.className = 'wpage';
+    pgEl.style.cssText = `width:${pg.w}px;min-height:${pg.h}px;padding:${mar.t}px ${mar.r}px ${mar.b}px ${mar.l}px`;
+    if (hdr) { const h = hdr.cloneNode(true); h.className = 'whf'; h.dataset.tvSkip = '1'; h.title = '머리글 (비교 대상 아님)'; h.style.cssText = `top:${mar.h}px;left:${mar.l}px;right:${mar.r}px`; pgEl.append(h); }
+    if (ftr) { const f = ftr.cloneNode(true); f.className = 'whf'; f.dataset.tvSkip = '1'; f.title = '바닥글 (비교 대상 아님)'; f.style.cssText = `bottom:${mar.f}px;left:${mar.l}px;right:${mar.r}px`; pgEl.append(f); }
+    const b = document.createElement('div'); b.className = 'wbody'; pgEl.append(b); root.append(pgEl);
+    if (pageBody) info.pages++;
+    pageBody = b; b.__page = newPage; b.__cur = () => pageBody; return b;
+  }
+  block(body, newPage(), true);
+  root.querySelectorAll('.wbody').forEach(b => { delete b.__page; delete b.__cur; });
+  // 내용 없는 마지막 빈 페이지 제거
+  const pages = [...root.querySelectorAll('.wpage')]; if (pages.length > 1 && !pages[pages.length - 1].querySelector('.wbody').textContent.trim()) { pages[pages.length - 1].remove(); info.pages--; }
+  info.hf = !!(hdr || ftr);
+  return { root, info };
+}
+
+/* ───────────── 2. 화면/원문에서 텍스트 수집 ───────────── */
+const NO_TEXT = new Set(['SCRIPT', 'STYLE', 'TEMPLATE', 'NOSCRIPT', 'HEAD', 'TITLE']);
+function collect(root, win, skipHidden) {
+  const segs = []; let raw = '', pend = false;
+  (function rec(n) {
+    for (let c = n.firstChild; c; c = c.nextSibling) {
+      if (c.nodeType === 3) {
+        const t = c.nodeValue; if (!t) continue;
+        if (pend && raw.length) raw += '\n'; pend = false;
+        segs.push({ node: c, start: raw.length, len: t.length }); raw += t;
+      } else if (c.nodeType === 1) {
+        const tag = c.tagName.toUpperCase();
+        if (NO_TEXT.has(tag) || c.hasAttribute('data-tv-skip') || c.classList.contains('tvruler')) continue;
+        if (tag === 'BR') { pend = true; continue; }
+        const cs = win.getComputedStyle(c);
+        if (skipHidden && (cs.display === 'none' || cs.visibility === 'hidden' || cs.visibility === 'collapse')) continue;
+        const blk = !(cs.display === 'contents' || cs.display.startsWith('inline'));
+        if (blk) pend = true; rec(c); if (blk) pend = true;
+      }
+    }
+  })(root);
+  return { raw, segs };
+}
+
+/* ───────────── 3. 정규화 ───────────── */
+const ZW = new Set([0x200B, 0x200C, 0x200D, 0x2060, 0xFEFF, 0x00AD]);
+const isWs = c => c <= 0x20 || c === 0xA0 || c === 0x85 || c === 0x1680 || (c >= 0x2000 && c <= 0x200A) || c === 0x2028 || c === 0x2029 || c === 0x202F || c === 0x205F || c === 0x3000;
+const EQV = {}; [['"', '“”„‟〝〞'], ["'", '‘’‚‛′'], ['·', 'ㆍ・･‧∙⋅'], ['-', '–—―‐‑−'], ['~', '∼〜']].forEach(([to, from]) => { for (const ch of from) EQV[ch] = to; });
+function mapCh(code, ch) { if (code >= 0xFF01 && code <= 0xFF5E) { ch = String.fromCharCode(code - 0xFEE0); } return EQV[ch] || ch; }
+function normalize(raw, o) {
+  const cp = [], ri = [], rl = [], ign = [], tok = []; let boundary = true;
+  for (let i = 0; i < raw.length;) {
+    const code = raw.codePointAt(i), len = code > 0xFFFF ? 2 : 1, at = i; let ch = String.fromCodePoint(code); i += len;
+    if (isWs(code)) { if (!o.ignoreWs && cp.length && cp[cp.length - 1] !== ' ') { tok.push(cp.length); cp.push(' '); ri.push(at); rl.push(len); } boundary = true; continue; }
+    if (o.unify && ZW.has(code)) continue;
+    const mapped = o.unify ? mapCh(code, ch) : ch;
+    if (o.ign.has(ch) || o.ign.has(mapped)) { ign.push([at, len]); continue; }
+    if (boundary) { tok.push(cp.length); boundary = false; }
+    cp.push(mapped); ri.push(at); rl.push(len);
+  }
+  if (!o.ignoreWs && cp.length && cp[cp.length - 1] === ' ') { cp.pop(); ri.pop(); rl.pop(); tok.pop(); }
+  const tokens = tok.map((s, k) => cp.slice(s, k + 1 < tok.length ? tok[k + 1] : cp.length).join(''));
+  return { cp, ri, rl, ign, tok, tokens };
+}
+
+/* ───────────── 4. Diff (Myers, 결정적) ───────────── */
+function myers(a, b, a0, a1, b0, b1, maxD) { // 반환: 연산 배열(0 일치, 1 A에만, 2 B에만) 또는 null
+  const pre = []; while (a0 < a1 && b0 < b1 && a[a0] === b[b0]) { pre.push(0); a0++; b0++; }
+  let suf = 0; while (a1 > a0 && b1 > b0 && a[a1 - 1] === b[b1 - 1]) { suf++; a1--; b1--; }
+  const N = a1 - a0, M = b1 - b0; let mid = [];
+  if (N === 0) mid = new Array(M).fill(2);
+  else if (M === 0) mid = new Array(N).fill(1);
+  else {
+    const MAX = Math.min(N + M, maxD), off = MAX + 1, V = new Int32Array(2 * MAX + 3), trace = []; let found = -1;
+    outer: for (let d = 0; d <= MAX; d++) {
+      trace.push(V.slice(off - d - 1, off + d + 2));
+      for (let k = -d; k <= d; k += 2) {
+        let x = (k === -d || (k !== d && V[off + k - 1] < V[off + k + 1])) ? V[off + k + 1] : V[off + k - 1] + 1, y = x - k;
+        while (x < N && y < M && a[a0 + x] === b[b0 + y]) { x++; y++; }
+        V[off + k] = x;
+        if (x >= N && y >= M) { found = d; break outer; }
+      }
+    }
+    if (found < 0) return null;
+    let x = N, y = M;
+    for (let d = found; d > 0; d--) {
+      const Vp = trace[d], g = k => Vp[k + d + 1], k = x - y;
+      const pk = (k === -d || (k !== d && g(k - 1) < g(k + 1))) ? k + 1 : k - 1, px = g(pk), py = px - pk;
+      while (x > px && y > py) { mid.push(0); x--; y--; }
+      if (x === px) { mid.push(2); y--; } else { mid.push(1); x--; }
+    }
+    while (x > 0 && y > 0) { mid.push(0); x--; y--; }
+    mid.reverse();
+  }
+  for (let i = 0; i < suf; i++) mid.push(0);
+  return pre.concat(mid);
+}
+function diffAll(A, B) {
+  const nA = A.cp.length, nB = B.cp.length;
+  const a2b = new Int32Array(nA).fill(-1), b2a = new Int32Array(nB).fill(-1), ga = new Int32Array(nA).fill(-1), gb = new Int32Array(nB).fill(-1);
+  const groups = []; let cur = null, i = 0, j = 0, eq = 0;
+  const apply = op => {
+    if (op === 0) { a2b[i] = j; b2a[j] = i; i++; j++; eq++; cur = null; return; }
+    if (!cur) { cur = { a0: i, a1: i, b0: j, b1: j }; groups.push(cur); }
+    if (op === 1) { ga[i] = groups.length - 1; i++; cur.a1 = i; } else { gb[j] = groups.length - 1; j++; cur.b1 = j; }
+  };
+  const sub = (aEnd, bEnd) => {
+    const ops = myers(A.cp, B.cp, i, aEnd, j, bEnd, 2500);
+    if (ops) ops.forEach(apply); else { while (i < aEnd) apply(1); while (j < bEnd) apply(2); }
+  };
+  const tops = myers(A.tokens, B.tokens, 0, A.tokens.length, 0, B.tokens.length, 4000);
+  if (!tops) sub(nA, nB);
+  else {
+    const aEndOf = t => t < A.tok.length ? A.tok[t] : nA, bEndOf = t => t < B.tok.length ? B.tok[t] : nB;
+    let ti = 0, tj = 0, k = 0;
+    while (k < tops.length) {
+      if (tops[k] === 0) { const n = aEndOf(ti + 1) - A.tok[ti]; for (let q = 0; q < n; q++) apply(0); ti++; tj++; k++; }
+      else { while (k < tops.length && tops[k] !== 0) { if (tops[k] === 1) ti++; else tj++; k++; } sub(aEndOf(ti), bEndOf(tj)); }
+    }
+  }
+  // 자체 검증: 정렬 결과가 실제로 유효한지 독립적으로 재확인
+  let ok = i === nA && j === nB, last = -1, cnt = 0;
+  for (let q = 0; q < nA && ok; q++) {
+    if (a2b[q] >= 0) { if (A.cp[q] !== B.cp[a2b[q]] || a2b[q] <= last || ga[q] !== -1) ok = false; last = a2b[q]; cnt++; }
+    else if (ga[q] < 0) ok = false;
+  }
+  for (let q = 0; q < nB && ok; q++) if ((b2a[q] >= 0) === (gb[q] >= 0)) ok = false;
+  const identical = A.cp.join('') === B.cp.join('');
+  if (cnt !== eq || identical !== (groups.length === 0)) ok = false;
+  return { a2b, b2a, ga, gb, groups, eq, identical, selfCheck: ok };
+}
+
+/* ───────────── 5. 화면에 칠하기 ───────────── */
+function paint(S, grp, groups, side, root, doc) {
+  const { raw, segs, cp, ri, rl } = S, n = cp.length;
+  const mark = new Int32Array(raw.length), rawCp = new Int32Array(raw.length).fill(-1), cut = new Uint8Array(raw.length + 1);
+  for (let k = 0; k < n; k++) { const v = grp[k] >= 0 ? 3 + grp[k] : 1; for (let q = 0; q < rl[k]; q++) mark[ri[k] + q] = v; rawCp[ri[k]] = k; }
+  for (const [at, len] of S.ign) for (let q = 0; q < len; q++) mark[at + q] = 2;
+  const empties = [];
+  groups.forEach((g, gi) => { const s = side === 'A' ? g.a0 : g.b0, e = side === 'A' ? g.a1 : g.b1; if (s === e) { empties.push([gi, s]); if (s < n) cut[ri[s]] = 1; } });
+  for (const t of S.tok) if (t < n) cut[ri[t]] = 1; // 단어 단위로 쪼개 실시간 표시
+  const spans = [];
+  for (const seg of segs) {
+    const t = seg.node.nodeValue, frag = doc.createDocumentFragment(); let i = 0;
+    while (i < seg.len) {
+      const m = mark[seg.start + i]; let j = i + 1;
+      while (j < seg.len && mark[seg.start + j] === m && !cut[seg.start + j]) j++;
+      const txt = t.slice(i, j);
+      if (m === 0) frag.append(doc.createTextNode(txt));
+      else {
+        const sp = doc.createElement('span'); sp.className = m === 1 ? '__tv-ok __tv-p' : m === 2 ? '__tv-ig' : '__tv-df __tv-p'; sp.textContent = txt;
+        if (m !== 2) {
+          let f = -1, l = -1; for (let q = i; q < j; q++) { const c = rawCp[seg.start + q]; if (c >= 0) { if (f < 0) f = c; l = c; } }
+          sp.dataset.n = f; spans.push({ s: f, e: l + 1, el: sp }); if (m >= 3) sp.dataset.g = m - 3;
+        }
+        frag.append(sp);
+      }
+      i = j;
+    }
+    seg.node.replaceWith(frag);
+  }
+  for (const [gi, c] of empties) {
+    const g = groups[gi], mk = doc.createElement('span'); mk.className = '__tv-mk __tv-p'; mk.dataset.g = gi;
+    mk.textContent = side === 'B' ? '⚠ 누락: ' + g.textA : '⚠ 화면에만 있음: ' + g.textB;
+    mk.title = side === 'B' ? 'Word 원문에는 있으나 화면에 없는 내용:\n' + g.textA : '화면에는 있으나 Word 원문에 없는 내용:\n' + g.textB;
+    if (c > 0 && spans.length) findSpan(spans, c - 1).el.after(mk); else if (spans.length) spans[0].el.before(mk); else root.prepend(mk);
+  }
+  return spans;
+}
+function findSpan(spans, c) { let lo = 0, hi = spans.length - 1; while (lo < hi) { const m = (lo + hi + 1) >> 1; if (spans[m].s <= c) lo = m; else hi = m - 1; } return spans[lo]; }
+
+/* ───────────── 6. UI ───────────── */
+const src = { word: null, wordInfo: null, html: null };
+let R = null, curG = -1;
+const esc = s => s.replace(/[&<>]/g, c => ({ '&': '&amp;', '<': '&lt;', '>': '&gt;' }[c]));
+const squash = s => s.replace(/\s+/g, ' ');
+function setStat(id, msg, cls) { const e = $(id); e.textContent = msg; e.className = 'stat ' + (cls || ''); }
+
+async function loadDocx(buf, name) {
+  try {
+    const { root, info } = await parseDocx(buf);
+    src.word = root; src.wordInfo = info; $('textW').value = '';
+    setStat('statW', `✓ ${name || 'docx'} — 문단 ${info.paras}개, 표 ${info.tables}개 추출`, 'good');
+  } catch (e) { src.word = null; src.wordInfo = null; setStat('statW', '✗ ' + e.message, 'err'); }
+}
+function bindDrop(dropId, fileId, onFile) {
+  const d = $(dropId), f = $(fileId);
+  d.onclick = () => f.click(); f.onchange = () => { if (f.files[0]) onFile(f.files[0]); f.value = ''; };
+  d.ondragover = e => { e.preventDefault(); d.classList.add('on'); }; d.ondragleave = () => d.classList.remove('on');
+  d.ondrop = e => { e.preventDefault(); d.classList.remove('on'); if (e.dataTransfer.files[0]) onFile(e.dataTransfer.files[0]); };
+}
+bindDrop('dropW', 'fileW', async f => {
+  if (!/\.docx$/i.test(f.name)) { setStat('statW', '✗ .docx 파일만 지원합니다. (.doc/.hwp는 Word에서 .docx로 저장하거나 본문을 붙여넣어 주세요)', 'err'); return; }
+  await loadDocx(await f.arrayBuffer(), f.name);
+});
+bindDrop('dropH', 'fileH', async f => { $('textH').value = await f.text(); setStat('statH', `✓ ${f.name} 불러옴`, 'good'); });
+$('textW').addEventListener('input', () => { if ($('textW').value.trim()) { src.word = null; src.wordInfo = null; setStat('statW', '붙여넣은 텍스트를 원문으로 사용합니다.', ''); } });
+
+function buildWord(container) {
+  container.textContent = '';
+  if (src.word) {
+    container.append(src.word.cloneNode(true));
+    if (!$('oNum').checked) container.querySelectorAll('.autonum').forEach(e => e.remove());
+    return true;
+  }
+  const t = $('textW').value; if (!t.trim()) return false;
+  const d = document.createElement('div'); d.className = 'wdoc'; d.dataset.pw = 794;
+  const pg = document.createElement('div'); pg.className = 'wpage'; pg.style.cssText = 'width:794px;min-height:1123px;padding:96px';
+  const b = document.createElement('div'); b.className = 'wbody'; pg.append(b); d.append(pg); container.append(d);
+  for (const line of t.split(/\r?\n/)) { const p = document.createElement('p'); p.textContent = line; b.append(p); }
+  return true;
+}
+function wrapHtml(h) {
+  const css = document.getElementById('tvcss').outerHTML;
+  if (/<html[\s>]/i.test(h)) return /<\/head>/i.test(h) ? h.replace(/<\/head>/i, css + '</head>') : css + h;
+  return '<!doctype html><html><head><meta charset="utf-8"><style>body{font:14px/1.6 -apple-system,"Apple SD Gothic Neo","Malgun Gothic",sans-serif;padding:16px;color:#222}table{border-collapse:collapse;width:100%}td,th{border:1px solid #ddd;padding:6px 8px}</style>' + css + '</head><body>' + h + '</body></html>';
+}
+
+function unpaint(doc) { // 이전 대조 표시를 걷어내 원래 화면 DOM으로 되돌림
+  doc.querySelectorAll('.__tv-mk,.tvruler,.tvbadge').forEach(e => e.remove());
+  doc.querySelectorAll('.__tv-ok,.__tv-df,.__tv-ig').forEach(e => e.replaceWith(...e.childNodes));
+  doc.querySelectorAll('.__tv-root,.__tv-hov,.__tv-cur,.__tv-fl,.__tv-now').forEach(e => e.classList.remove('__tv-root', '__tv-hov', '__tv-cur', '__tv-fl', '__tv-now'));
+  if (doc.body) doc.body.normalize();
+}
+function settle(doc, quiet = 700, max = 6000) { // 스크립트가 화면을 다 그릴 때까지 대기
+  return new Promise(res => {
+    let t = setTimeout(done, quiet); const hard = setTimeout(done, max);
+    const mo = new MutationObserver(() => { clearTimeout(t); t = setTimeout(done, quiet); });
+    try { mo.observe(doc.documentElement, { subtree: true, childList: true, characterData: true }); } catch (e) {}
+    function done() { mo.disconnect(); clearTimeout(t); clearTimeout(hard); res(); }
+  });
+}
+let forceReload = false;
+async function run() {
+  stopPick();
+  const warn = $('warn'); warn.textContent = '';
+  const html = $('textH').value;
+  const okW = buildWord($('paneA'));
+  if (!okW) { setStat('statW', '✗ Word 원문을 넣어 주세요.', 'err'); return; }
+  if (!html.trim()) { setStat('statH', '✗ HTML을 넣어 주세요.', 'err'); return; }
+  $('summary').classList.remove('hidden'); $('result').classList.remove('hidden'); fitWord();
+  const fr = $('paneB'), js = $('oJs').checked;
+  let idoc = fr.contentDocument;
+  const reuse = !forceReload && fr.__src === html && fr.__js === js && idoc && idoc.body && idoc.__tvLoaded;
+  forceReload = false;
+  if (reuse) unpaint(idoc); // 화면은 그대로 두고 (팝업을 열어둔 상태 등 유지) 다시 대조
+  else {
+    if (P) { clearTimeout(P.timer); P = null; }
+    fr.setAttribute('sandbox', js ? 'allow-same-origin allow-scripts allow-forms allow-modals allow-popups' : 'allow-same-origin');
+    setLive('', '', js ? '화면 불러오는 중… (스크립트 실행 대기)' : '화면 불러오는 중…', '');
+    await new Promise(res => { fr.onload = res; fr.srcdoc = wrapHtml(html); });
+    idoc = fr.contentDocument; fr.__src = html; fr.__js = js;
+    if (js) await settle(idoc);
+    idoc.__tvLoaded = true;
+    if (!idoc.getElementById('tvcss')) idoc.head.insertAdjacentHTML('beforeend', document.getElementById('tvcss').outerHTML);
+    idoc.addEventListener('click', e => { if (e.target.closest && e.target.closest('a')) e.preventDefault(); }, true); // 링크로 화면이 다른 페이지로 넘어가지 않도록
+    idoc.addEventListener('submit', e => e.preventDefault(), true);
+    idoc.addEventListener('scroll', () => requestAnimationFrame(placeRulerB), true);
+    idoc.defaultView.addEventListener('resize', () => requestAnimationFrame(placeRulerB));
+    idoc.addEventListener('click', e => { // 화면 글자를 누르면 Word 쪽 같은 위치로
+      if (!R || R.idoc !== idoc || picker) return; const sp = e.target.closest && e.target.closest('[data-g],[data-n]'); if (!sp) return;
+      if (sp.dataset.g != null) return go(+sp.dataset.g);
+      const t = R.D.b2a[+sp.dataset.n]; if (t >= 0 && R.spA.length) flash(findSpan(R.spA, t).el);
+    });
+  }
+  const iwin = fr.contentWindow;
+  const o = { ignoreWs: $('oWs').checked, unify: $('oUni').checked, ign: new Set([...$('oIgn').value].filter(c => !isWs(c.codePointAt(0)))) };
+  idoc.addEventListener('click', e => { if (e.target.closest && e.target.closest('a,button,input,select,label,form')) e.preventDefault(); }, true);
+  idoc.addEventListener('submit', e => e.preventDefault(), true);
+  const sel = $('oSel').value.trim(); let broot = idoc.body;
+  if (sel) {
+    try { broot = idoc.querySelector(sel); } catch (e) { broot = null; }
+    if (!broot) { warn.innerHTML = '<div>• 비교 범위 선택자 "' + esc(sel) + '"에 해당하는 요소가 화면에 없습니다. 선택자를 고치거나 비워 주세요.</div>'; $('summary').classList.add('hidden'); $('result').classList.add('hidden'); return null; }
+    broot.classList.add('__tv-root');
+  }
+  const A = collect($('paneA'), window, false), B = collect(broot, iwin, $('oHid').checked);
+  Object.assign(A, normalize(A.raw, o)); Object.assign(B, normalize(B.raw, o));
+  const D = diffAll(A, B);
+  const txt = (S, s, e) => s === e ? '' : squash(S.raw.slice(S.ri[s], S.ri[e - 1] + S.rl[e - 1]));
+  const ctx = (S, s, e) => {
+    const n = S.cp.length, rs = s < e ? S.ri[s] : (s > 0 ? S.ri[s - 1] + S.rl[s - 1] : 0), re = s < e ? S.ri[e - 1] + S.rl[e - 1] : rs;
+    return esc(squash(S.raw.slice(Math.max(0, rs - 14), rs))) + (s < e ? '<mark>' + esc(squash(S.raw.slice(rs, re))) + '</mark>' : '<mark>∅</mark>') + esc(squash(S.raw.slice(re, re + 14)));
+  };
+  D.groups.forEach(g => { g.textA = txt(A, g.a0, g.a1); g.textB = txt(B, g.b0, g.b1); g.type = g.a1 > g.a0 && g.b1 > g.b0 ? 'chg' : g.a1 > g.a0 ? 'miss' : 'add'; });
+  const spA = paint(A, D.ga, D.groups, 'A', $('paneA'), document), spB = paint(B, D.gb, D.groups, 'B', broot, idoc);
+  if (sel) broot.scrollIntoView({ block: 'start' });
+  R = { A, B, D, spA, spB, idoc }; curG = -1;
+
+  // 요약 (최종 판정은 재생이 끝난 뒤 finish()에서)
+  $('sA').textContent = A.cp.length.toLocaleString(); $('sB').textContent = B.cp.length.toLocaleString();
+  $('sChk').textContent = D.selfCheck ? '통과' : '실패'; $('sChk').style.color = D.selfCheck ? 'var(--ok)' : 'var(--bad)';
+
+  // 목록 (발견되는 순간 하나씩 나타남)
+  const list = $('list'); list.textContent = ''; $('listCnt').textContent = '';
+  D.groups.forEach((g, gi) => {
+    const it = document.createElement('div'); it.className = 'it hidden'; it.dataset.g = gi;
+    it.innerHTML = `<div class="hd">#${gi + 1} <span class="bd ${g.type}">${NM[g.type]}</span></div><div class="row"><em>Word</em>${ctx(A, g.a0, g.a1)}</div><div class="row"><em>화면</em>${ctx(B, g.b0, g.b1)}</div>`;
+    it.onclick = () => go(gi); list.append(it);
+  });
+
+  // 경고
+  const W = [], inf = src.wordInfo, ig = A.ign.length + B.ign.length;
+  if (!A.cp.length) W.push('Word 원문에서 비교할 글자를 찾지 못했습니다.');
+  if (!B.cp.length) W.push('화면(HTML)에서 비교할 글자를 찾지 못했습니다. 숨김 요소 제외 옵션을 확인해 보세요.');
+  if (inf && src.word) {
+    if (inf.autonum && $('oNum').checked) W.push(`자동번호 ${inf.autonum}개(파란 글자)는 docx에 글자로 저장돼 있지 않아 번호 정의로 재현한 값입니다. 번호 부분의 불일치는 Word 화면과 직접 대조해 주세요.`);
+    if (inf.unsupported.size) W.push(`재현하지 못한 번호 서식이 있습니다: ${[...inf.unsupported].join(', ')} — 해당 번호는 숫자로 대체되었습니다.`);
+    if (inf.syms) W.push(`기호 글꼴 문자(삽입 > 기호) ${inf.syms}개는 글자를 확정할 수 없어 � 로 표시했습니다.`);
+    if (inf.footnotes) W.push(`각주 ${inf.footnotes}개는 비교 대상에 포함되지 않습니다.`);
+    W.push('머리글·바닥글은 비교하지 않습니다. 변경 내용 추적으로 삭제된 글자는 제외하고 삽입된 글자는 포함합니다.');
+  }
+  if (ig) W.push(`"무시할 문자" 규칙으로 ${ig}자를 비교에서 제외했습니다(회색 표시).`);
+  warn.innerHTML = W.map(w => '<div>• ' + esc(w) + '</div>').join('');
+
+  // 상호 이동
+  if (!$('paneA')._hooked) { $('paneA')._hooked = true; $('paneA').addEventListener('click', e => {
+    if (!R) return; const sp = e.target.closest('[data-g],[data-n]'); if (!sp) return;
+    if (sp.dataset.g != null) return go(+sp.dataset.g);
+    const t = R.D.a2b[+sp.dataset.n]; if (t >= 0 && R.spB.length) flash(findSpan(R.spB, t).el);
+  }); }
+  $('paneA').scrollTop = 0;
+  startPlay();
+  return R;
+}
+
+/* ───────────── 7. 실시간 재생: 문장 단위, 양쪽 동기 스크롤 + ✓/✗ 표시 ───────────── */
+const NM = { miss: '누락', add: '추가', chg: '변경' };
+let P = null;
+const rp = (S, k) => k < S.cp.length ? S.ri[k] : S.raw.length;
+const rawTxt = (S, s, e) => s >= e ? '' : squash(S.raw.slice(S.ri[s], S.ri[e - 1] + S.rl[e - 1]));
+const rawSl = (S, s, e) => s >= e ? '' : S.raw.slice(rp(S, s), e < S.cp.length ? S.ri[e] : S.raw.length);
+function fitWord() {
+  const d = $('paneA').querySelector('.wdoc'); if (!d) return;
+  const z = $('wzoom').value, w = $('paneA').clientWidth;
+  if (z !== 'fit') d.style.zoom = z; else if (w > 100) d.style.zoom = Math.min(1, (w - 28) / (+d.dataset.pw || 794)).toFixed(4);
+}
+window.addEventListener('resize', () => { fitWord(); placeBadges(); });
+$('wzoom').onchange = () => { fitWord(); placeBadges(); if (P && !P.done && P.now.length) follow(false); };
+
+function buildEvents(A, D) { // Word 순서: 일치 구간은 단어 단위, 불일치는 건 단위
+  const ev = [], ts = new Uint8Array(A.cp.length + 1); for (const t of A.tok) ts[t] = 1;
+  let i = 0, j = 0;
+  const eqRun = end => { while (i < end) { let k = i + 1; while (k < end && !ts[k]) k++; j += k - i; i = k; ev.push({ a: i, b: j, g: -1 }); } };
+  D.groups.forEach((g, gi) => { eqRun(g.a0); i = g.a1; j = g.b1; ev.push({ a: i, b: j, g: gi }); });
+  eqRun(A.cp.length);
+  return ev;
+}
+// 문장 경계: Word에서 단락·표 칸이 바뀌는 곳, 또는 . ? ! 뒤에 공백이 오는 곳 (숫자 뒤 '.'은 번호이므로 제외)
+function sentenceEnds(A) {
+  const n = A.cp.length, E = new Uint8Array(n + 1); E[n] = 1;
+  for (let k = 0; k < n; k++) {
+    const gap = A.raw.slice(A.ri[k] + A.rl[k], k + 1 < n ? A.ri[k + 1] : A.raw.length);
+    if (gap.includes('\n')) { E[k + 1] = 1; continue; }
+    const c = A.cp[k];
+    if ('.?!。'.includes(c) && /\s/.test(gap) && !(c === '.' && /\d/.test(A.cp[k - 1] || ''))) E[k + 1] = 1;
+  }
+  return E;
+}
+function buildUnits(ev, A) {
+  const E = sentenceEnds(A), units = []; let cur = null, a0 = 0, b0 = 0;
+  for (let k = 0; k < ev.length; k++) {
+    const e = ev[k];
+    if (!cur) cur = { k0: k, a0, b0 };
+    cur.k1 = k + 1; cur.a1 = e.a; cur.b1 = e.b; a0 = e.a; b0 = e.b;
+    if (E[e.a] && e.a > cur.a0) { units.push(cur); cur = null; }
+  }
+  if (cur) units.push(cur);
+  return units;
+}
+function clearNow() { if (!P) return; for (const el of P.now) el.classList.remove('__tv-now'); P.now = []; }
+function rev(spans, key, pos, live, bag) {
+  while (P[key] < spans.length && spans[P[key]].s < pos) {
+    const el = spans[P[key]++].el; el.classList.remove('__tv-p'); bag.push(el);
+    if (live) { el.classList.add('__tv-now'); P.now.push(el); }
+  }
+}
+function apply(e, live, bagA, bagB) {
+  if (e.g < 0) P.eq += e.a - P.pa; else P.df++;
+  P.pa = e.a; P.pb = e.b;
+  rev(R.spA, 'ia', e.a, live, bagA); rev(R.spB, 'ib', e.b, live, bagB);
+  if (e.g >= 0) {
+    for (const m of $('paneA').querySelectorAll(`.__tv-mk[data-g="${e.g}"]`)) { m.classList.remove('__tv-p'); bagA.push(m); if (live) { m.classList.add('__tv-now'); P.now.push(m); } }
+    for (const m of R.idoc.querySelectorAll(`.__tv-mk[data-g="${e.g}"]`)) { m.classList.remove('__tv-p'); bagB.push(m); if (live) { m.classList.add('__tv-now'); P.now.push(m); } }
+    const it = $('list').querySelector(`.it[data-g="${e.g}"]`);
+    if (it) it.classList.remove('hidden');
+    $('listCnt').textContent = P.df;
+  }
+}
+function setLive(a, b, st, cls) { $('lvA').innerHTML = a; $('lvB').innerHTML = b; $('lvS').textContent = st; $('lvS').className = cls || ''; }
+function unitHtml(S, s, e, ranges) { // 문장 텍스트, 불일치 부분은 빨간 표시
+  let out = '', pos = s;
+  for (const [r0, r1] of ranges) { out += esc(squash(rawSl(S, pos, r0))) + '<mark>' + (r0 < r1 ? esc(squash(rawSl(S, r0, r1))) : '∅') + '</mark>'; pos = r1; }
+  return (out + esc(squash(rawSl(S, pos, e)))).trim();
+}
+// 문장 하나를 실제로 대조: 비교 엔진 결과(불일치 건) + 두 문장 글자열을 직접 비교한 결과가 서로 맞는지까지 확인
+function checkUnit(U) {
+  const gs = []; for (let k = U.k0; k < U.k1; k++) if (P.ev[k].g >= 0) gs.push(R.D.groups[P.ev[k].g]);
+  const aStr = R.A.cp.slice(U.a0, U.a1).join(''), bStr = R.B.cp.slice(U.b0, U.b1).join(''), same = aStr === bStr;
+  if (same !== (gs.length === 0)) P.inconsistent = true;
+  return { gs, same, na: U.a1 - U.a0, nb: U.b1 - U.b0,
+    a: unitHtml(R.A, U.a0, U.a1, gs.map(g => [g.a0, g.a1])), b: unitHtml(R.B, U.b0, U.b1, gs.map(g => [g.b0, g.b1])) };
+}
+/* ✓/✗ 표시 (양쪽 패널의 문장 옆) */
+function badgeEl(doc, ok, n) { const b = doc.createElement('span'); b.className = 'tvbadge ' + (ok ? 'ok' : 'bad'); b.textContent = ok ? '✓' : '✗'; b.title = `문장 #${n} ${ok ? '일치' : '불일치'}`; b.dataset.u = n - 1; return b; }
+function placeBadge(B) {
+  const el = B.target; if (!el || !el.isConnected) { B.el.style.display = 'none'; return; }
+  const r = el.getClientRects()[0]; if (!r) { B.el.style.display = 'none'; return; }
+  B.el.style.display = '';
+  if (B.side === 'A') {
+    const pa = $('paneA'), pr = pa.getBoundingClientRect(), page = el.closest('.wpage'), gr = page ? page.getBoundingClientRect() : pr;
+    B.el.style.top = (r.top - pr.top + pa.scrollTop + r.height / 2 - 8) + 'px';
+    B.el.style.left = (gr.left - pr.left + pa.scrollLeft + 4 + B.slot * 17) + 'px';
+  } else {
+    const w = R.idoc.defaultView;
+    B.el.style.top = (r.top + w.scrollY + r.height / 2 - 8) + 'px';
+    B.el.style.left = Math.max(1, r.left + w.scrollX - 19 - B.slot * 17) + 'px';
+  }
+}
+function placeBadges() { if (P && R) P.badges.forEach(placeBadge); }
+function addBadges(n, ok, elsA, elsB) {
+  const mk = (side, els, doc, holder) => {
+    const t = els.find(e => e.getClientRects().length); if (!t) return;
+    if (side === 'B') { const b = badgeEl(doc, ok, n); b.classList.add('inl'); t.before(b); b.onclick = ev => { ev.stopPropagation(); showUnitAt(n - 1); }; return; }
+    const r = t.getClientRects()[0], key = side + Math.round((r.top + (side === 'A' ? $('paneA').scrollTop : R.idoc.defaultView.scrollY)) / 6) + (side === 'B' ? '_' + Math.round(r.left / 24) : '');
+    const slot = P.slots[key] = (P.slots[key] ?? -1) + 1;
+    const B = { side, target: t, slot, el: badgeEl(doc, ok, n) }; holder.append(B.el); P.badges.push(B); placeBadge(B);
+    B.el.onclick = ev => { ev.stopPropagation(); showUnitAt(n - 1); };
+  };
+  mk('A', elsA, document, $('paneA')); mk('B', elsB, R.idoc, R.idoc.documentElement);
+}
+/* 문장별 대조 기록 */
+function addLog(n, c) {
+  const d = document.createElement('div'); d.className = 'lg ' + (c.gs.length ? 'bad' : 'ok'); d.dataset.u = n - 1;
+  d.innerHTML = `<div class="lh"><b>${c.gs.length ? '✗' : '✓'} 문장 ${n}</b><small>${c.same ? `Word ${c.na}자 = 화면 ${c.nb}자` : `Word ${c.na}자 ≠ 화면 ${c.nb}자 · ${c.gs.map(g => NM[g.type]).join('·')}`}</small></div>
+    <div class="row"><em>Word</em>${c.a || '<i>(없음)</i>'}</div><div class="row"><em>화면</em>${c.b || '<i>(없음)</i>'}</div>`;
+  d.onclick = () => showUnitAt(n - 1);
+  const log = $('log'); log.append(d);
+  if ($('logBad').checked && !c.gs.length) d.classList.add('hidden');
+  if (!log.matches(':hover')) d.scrollIntoView({ block: 'nearest' });
+  $('logCnt').textContent = P.ui;
+}
+function showUnitAt(u) { // 기록이나 ✓ 표시를 누르면 그 문장으로 양쪽 이동
+  if (P && P.playing) { P.playing = false; clearTimeout(P.timer); updatePlayBtn(); }
+  const U = P.units[u]; if (!U || !U.elsA) return;
+  clearNow(); for (const el of [...U.elsA, ...U.elsB]) { el.classList.add('__tv-now'); P.now.push(el); }
+  follow(true);
+  $('log').querySelectorAll('.lg.cur').forEach(e => e.classList.remove('cur'));
+  const lg = $('log').querySelector(`.lg[data-u="${u}"]`); if (lg) { lg.classList.add('cur'); lg.scrollIntoView({ block: 'nearest' }); }
+  setLive(U.c.a, U.c.b, (U.c.gs.length ? '✗' : '✓') + ` 문장 ${u + 1}`, U.c.gs.length ? 'bad' : 'ok');
+}
+/* 형광펜 띠 + 동기 스크롤 */
+function ruler(doc, holder) { let r = holder.querySelector(':scope > .tvruler'); if (!r) { r = doc.createElement('div'); r.className = 'tvruler'; holder.append(r); } return r; }
+function unionRect(els) {
+  let t = Infinity, b = -Infinity;
+  for (const el of els) for (const r of el.getClientRects()) { if (!r.height) continue; t = Math.min(t, r.top); b = Math.max(b, r.bottom); }
+  return t === Infinity ? null : { top: t, bottom: b };
+}
+function follow(smooth) {
+  const beh = smooth ? 'smooth' : 'auto';
+  const elsA = P.now.filter(x => x.ownerDocument === document), elsB = P.now.filter(x => x.ownerDocument !== document);
+  const pa = $('paneA'), uA = unionRect(elsA);
+  if (uA) {
+    const pr = pa.getBoundingClientRect(), y = uA.top - pr.top + pa.scrollTop - 3, h = uA.bottom - uA.top + 6, r = ruler(document, pa);
+    r.style.top = y + 'px'; r.style.height = h + 'px'; r.style.width = pa.scrollWidth + 'px'; r.style.display = '';
+    pa.scrollTo({ top: Math.max(0, y - pa.clientHeight * .35), behavior: beh });
+  }
+  const uB = unionRect(elsB);
+  if (uB) {
+    const t = elsB.find(e => e.getClientRects().length);
+    P.rulerB = elsB; bringTo(t, uB.top, .35, smooth); placeRulerB();
+  }
+}
+// 화면 쪽은 창 전체가 아니라 팝업·안쪽 상자 안에서 스크롤되는 경우가 많아서, 문장을 감싼 스크롤 상자를 모두 찾아 함께 내림
+function scrollChain(el) {
+  const doc = el.ownerDocument, win = doc.defaultView, out = [];
+  for (let n = el.parentElement; n && n !== doc.documentElement; n = n.parentElement) {
+    const cs = win.getComputedStyle(n);
+    if (/(auto|scroll|overlay)/.test(cs.overflowY) && n.scrollHeight > n.clientHeight + 1) out.push(n);
+  }
+  out.push(doc.scrollingElement || doc.documentElement);
+  return out;
+}
+function bringTo(el, top, frac, smooth) {
+  let point = top;
+  for (const s of scrollChain(el)) {
+    const root = s === s.ownerDocument.scrollingElement, win = s.ownerDocument.defaultView;
+    const sTop = root ? 0 : s.getBoundingClientRect().top + s.clientTop, sH = root ? win.innerHeight : s.clientHeight;
+    let d = point - (sTop + sH * frac);
+    d = Math.max(-s.scrollTop, Math.min(s.scrollHeight - s.clientHeight - s.scrollTop, d));
+    if (Math.abs(d) > 1) s.scrollBy({ top: d, behavior: smooth ? 'smooth' : 'auto' });
+    point -= d;
+  }
+}
+function placeRulerB() { // 화면 쪽 형광펜 띠는 화면에 고정해 두고, 어느 상자가 스크롤되든 문장 위치를 다시 따라감
+  if (!P || !R || !P.rulerB) return;
+  const u = unionRect(P.rulerB), r = ruler(R.idoc, R.idoc.documentElement);
+  r.style.position = 'fixed'; r.style.transition = 'none';
+  if (!u) { r.style.display = 'none'; return; }
+  r.style.top = (u.top - 3) + 'px'; r.style.height = (u.bottom - u.top + 6) + 'px'; r.style.display = '';
+}
+function hideRulers() { if (P) P.rulerB = null; for (const r of [...document.querySelectorAll('.tvruler'), ...(R ? R.idoc.querySelectorAll('.tvruler') : [])]) r.style.display = 'none'; }
+function updateProgress() {
+  const n = R.A.cp.length, pct = n ? Math.floor(P.pa / n * 100) : 100;
+  $('prog').firstChild.style.width = pct + '%';
+  const v = $('verdict'); v.className = 'run'; v.textContent = `🔍 대조 중 ${pct}%`;
+  $('sEq').textContent = P.eq.toLocaleString(); $('sDf').textContent = P.df + '건 발견';
+  $('lineNo').textContent = `문장 ${P.ui} / ${P.units.length}`;
+}
+function updatePlayBtn() { $('btnPlay').textContent = P && P.playing ? '⏸ 일시정지' : '▶ 계속'; }
+function startPlay() {
+  if (P) clearTimeout(P.timer);
+  const ev = buildEvents(R.A, R.D);
+  P = { ev, units: buildUnits(ev, R.A), ui: 0, k: 0, ia: 0, ib: 0, pa: 0, pb: 0, eq: 0, df: 0, now: [], badges: [], slots: {}, inconsistent: false, playing: true, done: false, timer: 0 };
+  $('log').textContent = ''; $('logCnt').textContent = '';
+  $('btnPlay').disabled = $('btnSkip').disabled = false; $('btnPrev').disabled = $('btnNext').disabled = true;
+  $('paneA').scrollTop = 0; R.idoc.defaultView.scrollTo(0, 0);
+  updatePlayBtn(); updateProgress(); setLive('', '', '준비', '');
+  P.timer = setTimeout(tick, 700);
+}
+function stepUnit(live) {
+  const U = P.units[P.ui++], elsA = [], elsB = [];
+  if (live) clearNow();
+  while (P.k < U.k1) apply(P.ev[P.k++], live, elsA, elsB);
+  U.elsA = elsA; U.elsB = elsB; U.c = checkUnit(U);
+  addBadges(P.ui, !U.c.gs.length, elsA, elsB);
+  addLog(P.ui, U.c);
+  return U;
+}
+function tick() { // 한 번에 한 문장
+  if (!P || !P.playing || P.done) return;
+  if (P.ui >= P.units.length) return finish();
+  const U = stepUnit(true), base = +$('speed').value, bad = U.c.gs.length;
+  setLive(U.c.a, U.c.b, bad ? `✗ 문장 ${P.ui} 불일치 ${bad}건 (${U.c.gs.map(g => NM[g.type]).join('·')})` : `✓ 문장 ${P.ui} 일치 (${U.c.na}자)`, bad ? 'bad' : 'ok');
+  follow(base >= 300); updateProgress();
+  if (bad && $('oStop').checked) { P.playing = false; updatePlayBtn(); $('lvS').textContent += ' — 확인 후 ▶ 계속'; return; }
+  const ms = base < 150 ? base : base * Math.min(3, Math.max(.6, U.c.na / 35)); // 긴 문장은 더 오래 보여줌
+  P.timer = setTimeout(tick, bad ? Math.max(ms, 1500) : ms);
+}
+function finish() {
+  const { A, D } = R; clearTimeout(P.timer); clearNow(); hideRulers(); P.done = true; P.playing = false;
+  // 재생 중 센 글자 수·문장별 직접 비교가 모두 비교 엔진 결과와 맞아야 통과
+  const ok = D.selfCheck && !P.inconsistent && P.eq === D.eq && P.df === D.groups.length && P.ia === R.spA.length && P.ib === R.spB.length;
+  const pass = ok && D.identical, v = $('verdict'), cntT = t => D.groups.filter(g => g.type === t).length;
+  const badU = P.units.filter(u => u.c && u.c.gs.length).length;
+  v.className = pass ? 'pass' : 'fail';
+  v.textContent = !ok ? '⚠ 내부 검증 실패 — 결과를 신뢰하지 마세요' : pass ? '✅ 100% 일치' : `❌ 불일치 ${D.groups.length}건`;
+  $('sChk').textContent = ok ? '통과' : '실패'; $('sChk').style.color = ok ? 'var(--ok)' : 'var(--bad)';
+  $('prog').firstChild.style.width = '100%'; $('lineNo').textContent = `문장 ${P.units.length}개 대조 완료 (불일치 문장 ${badU})`;
+  $('sEq').textContent = P.eq.toLocaleString();
+  $('sDf').textContent = D.groups.length ? `누락 ${cntT('miss')} · 추가 ${cntT('add')} · 변경 ${cntT('chg')}` : '0';
+  $('btnPrev').disabled = $('btnNext').disabled = !D.groups.length; $('btnPlay').disabled = $('btnSkip').disabled = true;
+  $('btnPlay').textContent = '✔ 완료';
+  $('list').querySelectorAll('.it.hidden').forEach(e => e.classList.remove('hidden'));
+  $('listCnt').textContent = D.groups.length || '';
+  if (!D.groups.length) $('list').innerHTML = '<div class="none">불일치 없음<br><span style="font-weight:400;color:var(--sub)">비교 대상 ' + A.cp.length.toLocaleString() + '자가 모두 일치합니다.</span></div>';
+  setLive('', '', pass ? `✓ 대조 완료 — 문장 ${P.units.length}개 모두 일치` : ok ? `✗ 대조 완료 — 불일치 ${D.groups.length}건 (문장 ${badU}개)` : '⚠ 내부 검증 실패', pass ? 'ok' : 'bad');
+}
+$('btnPlay').onclick = () => { if (!P || P.done) return; P.playing = !P.playing; updatePlayBtn(); clearTimeout(P.timer); if (P.playing) tick(); };
+$('btnSkip').onclick = () => { if (!P || P.done) return; clearNow(); while (P.ui < P.units.length) stepUnit(false); while (P.k < P.ev.length) apply(P.ev[P.k++], false, [], []); finish(); };
+$('btnReplay').onclick = () => { if (R) run(); };
+$('logBad').onchange = () => { const only = $('logBad').checked; $('log').querySelectorAll('.lg').forEach(d => d.classList.toggle('hidden', only && d.classList.contains('ok'))); };
+for (const t of document.querySelectorAll('.rtab')) t.onclick = () => {
+  document.querySelectorAll('.rtab').forEach(x => x.classList.toggle('on', x === t));
+  $('logWrap').classList.toggle('hidden', t.dataset.t !== 'log'); $('list').classList.toggle('hidden', t.dataset.t !== 'list');
+};
+
+function flash(el) { el.scrollIntoView({ block: 'center' }); el.classList.add('__tv-fl'); setTimeout(() => el.classList.remove('__tv-fl'), 1300); }
+function go(g) {
+  if (!R || !R.D.groups.length) return;
+  if (P && P.playing) { P.playing = false; clearTimeout(P.timer); updatePlayBtn(); }
+  curG =(g + R.D.groups.length) % R.D.groups.length;
+  for (const root of [$('paneA'), R.idoc.body]) {
+    root.querySelectorAll('.__tv-cur').forEach(e => e.classList.remove('__tv-cur'));
+    const els = root.querySelectorAll('[data-g="' + curG + '"]'); els.forEach(e => e.classList.add('__tv-cur'));
+    if (els[0]) els[0].scrollIntoView({ block: 'center' });
+  }
+  $('list').querySelectorAll('.it').forEach(e => e.classList.toggle('cur', +e.dataset.g === curG));
+  const it = $('list').querySelector('.it.cur'); if (it) it.scrollIntoView({ block: 'nearest' });
+}
+$('btnRun').onclick = () => run().then(() => $('summary').scrollIntoView({ behavior: 'smooth' }));
+$('btnPrev').onclick = () => go(curG - 1); $('btnNext').onclick = () => go(curG + 1);
+['oWs', 'oUni', 'oNum', 'oHid'].forEach(id => $(id).onchange = () => { if (R) run(); });
+$('oIgn').onchange = () => { if (R) run(); };
+
+/* ───────────── 8. URL 불러오기 / 범위 클릭 선택 ───────────── */
+function decodeHtml(buf, cs) {
+  if (!cs) { const head = new TextDecoder('latin1').decode(buf.slice(0, 4096)); const m = head.match(/<meta[^>]+charset\s*=\s*["']?([\w-]+)/i); cs = m ? m[1] : 'utf-8'; }
+  try { return new TextDecoder(cs.toLowerCase()).decode(buf); } catch (e) { return new TextDecoder('utf-8').decode(buf); }
+}
+async function loadUrl() {
+  let url = $('urlH').value.trim(); if (!url) { setStat('statH', '✗ URL을 입력해 주세요.', 'err'); return; }
+  if (!/^https?:\/\//i.test(url)) { url = 'https://' + url; $('urlH').value = url; }
+  setStat('statH', '불러오는 중… ' + url); $('btnUrl').disabled = true;
+  let html = null, final = url, how = '';
+  try {
+    if (location.protocol.startsWith('http')) {
+      const r = await fetch('/proxy?url=' + encodeURIComponent(url) + ($('oInsecure').checked ? '&insecure=1' : ''));
+      if (r.ok) { final = decodeURIComponent(r.headers.get('X-Final-Url') || url); html = decodeHtml(await r.arrayBuffer(), r.headers.get('X-Charset')); how = '로컬 서버 경유'; }
+      else if (r.status !== 404 && r.status !== 501) throw new Error(await r.text());
+    }
+    if (html == null) { // 로컬 서버가 없을 때: 사이트가 CORS를 허용하는 경우에만 가능
+      try { const r = await fetch(url); if (!r.ok) throw new Error('HTTP ' + r.status); html = decodeHtml(await r.arrayBuffer(), ''); final = r.url || url; how = '직접'; }
+      catch (e) { throw new Error('브라우저 보안(CORS) 때문에 이 주소를 직접 읽을 수 없습니다. 터미널에서 "python3 serve.py"를 실행한 뒤 http://localhost:8765 로 이 도구를 열어 주세요.'); }
+    }
+  } catch (e) { setStat('statH', '✗ ' + e.message, 'err'); $('btnUrl').disabled = false; return; }
+  $('btnUrl').disabled = false;
+  // 원래 사이트의 CSS·이미지가 보이도록 base 지정, 자동 이동 태그 제거 (스크립트는 실행하지 않음)
+  html = html.replace(/<meta[^>]+http-equiv\s*=\s*["']?refresh[^>]*>/gi, '').replace(/<base\b[^>]*>/gi, '');
+  const base = '<base href="' + final.replace(/"/g, '&quot;') + '">';
+  html = /<head[^>]*>/i.test(html) ? html.replace(/<head[^>]*>/i, m => m + base) : base + html;
+  $('textH').value = html;
+  const tmp = new DOMParser().parseFromString(html, 'text/html'); tmp.querySelectorAll('script,style,noscript,template').forEach(e => e.remove());
+  const textLen = (tmp.body ? tmp.body.textContent : '').replace(/\s+/g, '').length, scripts = (html.match(/<script\b/gi) || []).length;
+  setStat('statH', `✓ 불러옴 (${how}) — 본문 글자 약 ${textLen.toLocaleString()}자${final !== url ? ' · 이동된 주소: ' + final : ''}`, 'good');
+  if (textLen < 300 && scripts) setStat('statH', `⚠ 불러왔지만 본문 글자가 약 ${textLen}자뿐입니다. 약관이 안 보인다면 자바스크립트로 내용을 그리거나 로그인이 필요한 페이지입니다. 그때는 실제 브라우저에서 약관을 띄운 뒤 개발자도구 → 약관 영역 → Copy outerHTML 해서 아래에 붙여넣어 주세요.`, 'err');
+}
+$('btnUrl').onclick = loadUrl;
+$('urlH').addEventListener('keydown', e => { if (e.key === 'Enter') loadUrl(); });
+
+const climb = el => { while (el && el.classList && ['__tv-ok', '__tv-df', '__tv-ig', '__tv-mk'].some(c => el.classList.contains(c))) el = el.parentElement; return el; };
+function cssPath(el) {
+  el = climb(el);
+  const parts = [];
+  while (el && el.nodeType === 1 && el.localName !== 'body' && el.localName !== 'html') {
+    if (el.id && /^[A-Za-z][\w-]*$/.test(el.id) && el.ownerDocument.querySelectorAll('#' + el.id).length === 1) { parts.unshift('#' + el.id); break; }
+    let s = el.localName;
+    const sib = [...el.parentElement.children].filter(c => c.localName === el.localName && !/__tv-/.test(c.className || ''));
+    if (sib.length > 1) s += `:nth-of-type(${sib.indexOf(el) + 1})`;
+    parts.unshift(s); el = el.parentElement;
+  }
+  return parts.join(' > ') || 'body';
+}
+let picker = null;
+function stopPick() {
+  if (!picker) return; const d = picker.doc;
+  d.removeEventListener('mouseover', picker.over, true); d.removeEventListener('click', picker.click, true);
+  d.querySelectorAll('.__tv-hov').forEach(e => e.classList.remove('__tv-hov'));
+  picker = null; $('btnPick').classList.remove('picking'); $('btnPick').textContent = '🎯 화면에서 범위 클릭';
+}
+$('btnReload').onclick = () => { forceReload = true; if ($('textH').value.trim()) run(); };
+$('oJs').onchange = () => { if (R) run(); };
+$('btnPick').onclick = () => {
+  if (picker) return stopPick();
+  if (!R) { $('warn').innerHTML = '<div>• 먼저 "검증 실행"을 눌러 화면을 띄운 뒤, 이 버튼을 누르고 화면에서 약관 영역을 클릭하세요.</div>'; return; }
+  if (P && P.playing) { P.playing = false; clearTimeout(P.timer); updatePlayBtn(); }
+  const d = R.idoc; let cur = null;
+  const over = e => { if (cur) cur.classList.remove('__tv-hov'); cur = climb(e.target.nodeType === 1 ? e.target : e.target.parentElement); if (cur === d.body || cur === d.documentElement) cur = null; if (cur) cur.classList.add('__tv-hov'); };
+  const click = e => {
+    e.preventDefault(); e.stopPropagation(); e.stopImmediatePropagation();
+    const target = cur; stopPick(); if (!target) return;
+    $('oSel').value = cssPath(target); run();
+  };
+  d.addEventListener('mouseover', over, true); d.addEventListener('click', click, true);
+  picker = { doc: d, over, click };
+  $('btnPick').classList.add('picking'); $('btnPick').textContent = '취소 (화면에서 약관 영역을 클릭하세요)';
+};
+$('oSel').onchange = () => { if (R) run(); };
+
+$('btnSample').onclick = () => {
+  src.word = null; src.wordInfo = null;
+  $('textW').value = ['아모레퍼시픽 상품 후원방문판매 거래약정서', '(직영점 판매원)', '3. 약정기간\t2027년 1월 1일 부터 2027년 6월 30일 까지',
+    '② 상품납품\t• 납품방법: 영업장 배송 등\t본사가 소비자에게 직배송', '[붙임7]\t개인정보 수집·이용 등 동의서',
+    '[붙임8-2]\t개인정보 처리업무위탁 합의서 (위탁자: 판매원, 수탁자: ㈜아모레퍼시픽)', '[붙임9]\t윤리서약서',
+    '약정 당사자는 위와 같이 “이 약정”을 체결하고, 약정서 2부를 작성하여 각각 기(서)명 날인(전자서명 포함)한 후 1부씩 보관합니다.'].join('\n');
+  $('textH').value = `<h3 style="text-align:center">아모레퍼시픽 상품 후원방문판매 거래약정서<br><small>(직영점 판매원)</small></h3>
+<table>
+ <tr><th>3. 약정기간</th><td colspan="2">2027년 1월 1일부터 2027년 6월 31일까지</td></tr>
+ <tr><th>② 상품납품</th><td>* 납품방법: 영업장 배송 등</td><td>본사가 소비자에게 직배송</td></tr>
+</table>
+<ul style="list-style:none;padding:0">
+ <li>[붙임7]개인정보 수집ㆍ이용 등 동의서</li>
+ <li>[붙임8-2]개인정보 처리업무위탁 합의서 (위탁자: 판매원, 수탁자: 대표)</li>
+ <li>[붙임9]윤리서약서 (필수)</li>
+</ul>
+<p>약정 당사자는 위와 같이 "이 약정"을 체결하고, 약정서 2부를 작성하여 각각 기(서)명 날인(전자서명 포함)한 후 보관합니다.</p>`;
+  setStat('statW', '예시 원문을 불러왔습니다.', ''); setStat('statH', '예시 HTML을 불러왔습니다.', '');
+  $('btnRun').click();
+};
+window.__tv = { loadDocx, run, src, get R() { return R; } };
+</script>
+</body>
+</html>
