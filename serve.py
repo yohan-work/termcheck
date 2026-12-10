@@ -55,6 +55,11 @@ class H(http.server.SimpleHTTPRequestHandler):
         self.end_headers()
         self.wfile.write(body)
 
+    def end_headers(self):
+        if not self.path.startswith('/proxy'):
+            self.send_header('Cache-Control', 'no-store')  # 도구를 고친 뒤 예전 파일이 뜨지 않도록
+        super().end_headers()
+
     def err(self, code, msg):
         b = msg.encode('utf-8')
         self.send_response(code); self.send_header('Content-Type', 'text/plain; charset=utf-8'); self.end_headers(); self.wfile.write(b)
