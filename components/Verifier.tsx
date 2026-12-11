@@ -154,6 +154,11 @@ export default function Verifier() {
         </div>
 
         <div id="result">
+          <div id="busy" className="tvload hidden" role="status" aria-live="polite">
+            <i className="spin lg" />
+            <b id="busyMsg" />
+            <small id="busySub" />
+          </div>
           {/* Word 원문 — 보조 패널, 접을 수 있음 */}
           <div className="pane" id="paneWord">
             <h3>

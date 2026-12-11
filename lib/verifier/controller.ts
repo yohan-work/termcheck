@@ -43,6 +43,21 @@ const visible = (e: Element) => e.getClientRects().length > 0;
 
 function setStat(id: string, msg: string, cls = '') { const e = $(id); e.textContent = msg; e.className = 'stat ' + cls; }
 
+/* ───────────── 로딩 표시 ─────────────
+ * 결과 화면을 덮는 스피너 + 단계 문구 + 경과 시간. 스피너는 transform 애니메이션이라 무거운 계산 중에도 돈다(멈춘 건지 구분). */
+let busyT0 = 0, busyTimer = 0;
+function busy(msg: string | null) {
+  const el = $('busy');
+  if (msg == null) { el.classList.add('hidden'); clearInterval(busyTimer); busyTimer = 0; return; }
+  $('busyMsg').textContent = msg;
+  if (el.classList.contains('hidden')) {
+    el.classList.remove('hidden'); busyT0 = performance.now(); $('busySub').textContent = '';
+    clearInterval(busyTimer);
+    busyTimer = window.setInterval(() => { const s = Math.floor((performance.now() - busyT0) / 1000); $('busySub').textContent = s >= 2 ? `${s}초째 진행 중` : ''; }, 500);
+  }
+}
+const nextPaint = () => new Promise<void>(r => requestAnimationFrame(() => requestAnimationFrame(() => r()))); // 문구가 그려진 뒤 무거운 작업 시작
+
 /* ───────────── 상태 ───────────── */
 const src: { word: HTMLElement | null; wordInfo: DocxInfo | null; wordName: string; htmlName: string; docx: ArrayBuffer | null } = { word: null, wordInfo: null, wordName: '', htmlName: '', docx: null };
 /** 새로고침 후 복원할 비교 규칙 */
@@ -54,7 +69,7 @@ function persist() {
 }
 /** 저장해 둔 입력값을 되살린다. 결과 화면에서 새로고침했다면 같은 대조를 다시 실행해 결과 화면에 머문다. */
 async function restore(toResult: boolean) {
-  if (toResult) { showView('result', false); setLive('', '', '이전 결과 불러오는 중…', ''); }
+  if (toResult) { showView('result', false); setLive('', '', '이전 결과 불러오는 중…', ''); busy('이전 결과 불러오는 중…'); }
   const v = await loadInputs();
   if (v) {
     for (const id of OPT_IDS) { const el = input(id), x = v.opts[id]; if (x == null) continue; if (el.type === 'checkbox') el.checked = !!x; else el.value = String(x); }
@@ -64,7 +79,8 @@ async function restore(toResult: boolean) {
     updateReady();
   }
   if (!toResult) return;
-  if (v && (v.docx || v.textW.trim()) && v.html.trim() && await run()) { skipToEnd(); return; } // 다시 보여 줄 때는 재생 없이 바로 결과
+  if (v && (v.docx || v.textW.trim()) && v.html.trim() && await run()) { await skipWithSpinner(); return; } // 다시 보여 줄 때는 재생 없이 바로 결과
+  busy(null);
   history.replaceState(null, '', location.pathname + location.search); // 복원할 입력이 없으면 입력 화면으로
   showView('setup', false);
 }
@@ -216,6 +232,7 @@ function goFmt(fi: number) {
 
 /* ───────────── 입력 ───────────── */
 async function loadDocx(buf: ArrayBuffer, name?: string) {
+  setStat('statW', `${name || 'docx'} 읽는 중…`, 'busy');
   try {
     const { root, info } = await parseDocx(buf);
     src.word = root; src.wordInfo = info; src.wordName = name || 'docx'; src.docx = buf; area('textW').value = '';
@@ -419,7 +436,12 @@ function hookFrame(idoc: Document) {
 }
 
 /* ───────────── 실행 ───────────── */
+/** 대조 실행. 끝나거나 중단되면(더 새 실행이 없을 때) 로딩 표시를 걷는다. */
 async function run(): Promise<RunState | null> {
+  const p = runCore(), mine = runSeq;
+  try { return await p; } finally { if (mine === runSeq) busy(null); }
+}
+async function runCore(): Promise<RunState | null> {
   const seq = ++runSeq;
   stopPick();
   stopPlayback();
@@ -452,11 +474,12 @@ async function run(): Promise<RunState | null> {
     P = null;
     fr.setAttribute('sandbox', js ? 'allow-same-origin allow-scripts allow-forms allow-modals allow-popups' : 'allow-same-origin');
     setLive('', '', js ? '화면 불러오는 중… (스크립트 실행 대기)' : '화면 불러오는 중…', '');
+    busy('화면 불러오는 중…');
     await new Promise(res => { fr.onload = res; fr.srcdoc = wrapHtml(html); });
     idoc = fr.contentDocument;
     if (!idoc || seq !== runSeq) return null;
     frame.src = html; frame.js = js;
-    if (js) await settle(idoc);
+    if (js) { busy('화면 스크립트가 그리기를 마칠 때까지 기다리는 중…'); await settle(idoc); }
     if (seq !== runSeq) return null;
     frame.loaded.add(idoc);
     if (!idoc.getElementById('tvcss')) idoc.head.insertAdjacentHTML('beforeend', TV_STYLE_TAG);
@@ -484,6 +507,7 @@ async function run(): Promise<RunState | null> {
   const B = collect(broot, iwin, input('oHid').checked), SB: Side = { ...B, ...normalize(B.raw, o, B.brk) };
   let A = collect(paneA, window, false), SA: Side = { ...A, ...normalize(A.raw, o, A.brk) };
   setLive('', '', `비교 중… (Word ${SA.cp.length.toLocaleString()}자 · 화면 ${SB.cp.length.toLocaleString()}자)`, '');
+  busy(`비교하는 중… (Word ${SA.cp.length.toLocaleString()}자 · 화면 ${SB.cp.length.toLocaleString()}자)`);
   let D = await computeDiff(SA, SB); // Web Worker — 긴 문서에서도 화면이 멈추지 않음
   if (seq !== runSeq) return null;
   // Word 자동번호 뒤는 탭(칸 맞춤)이라 띄어쓰기 유무가 정해져 있지 않다 → 화면이 번호 뒤를 띄어 썼으면 Word 쪽도 띄어쓰기로 보고 다시 대조
@@ -510,6 +534,8 @@ async function run(): Promise<RunState | null> {
     return esc(squash(S.raw.slice(Math.max(0, rs - 14), rs))) + (s < e ? '<mark>' + esc(squash(S.raw.slice(rs, re))) + '</mark>' : '<mark>∅</mark>') + esc(squash(S.raw.slice(re, re + 14)));
   };
   D.groups.forEach(g => { g.textA = txt(SA, g.a0, g.a1); g.textB = txt(SB, g.b0, g.b1); g.type = g.a1 > g.a0 && g.b1 > g.b0 ? 'chg' : g.a1 > g.a0 ? 'miss' : 'add'; });
+  busy('결과 표시하는 중…'); await nextPaint();
+  if (seq !== runSeq) return null;
   const fmtOn = input('oFmt').checked && !!src.word; // 붙여넣은 텍스트에는 서식 정보가 없음
   const fg = fmtOn ? fmtGroups(SA, SB, D) : [];
   const rep = buildRows(SA, SB, D.groups, fg, buildLocator(paneA, SA)); // 칠하기 전에 (Word 글자 노드가 그대로일 때)
@@ -903,12 +929,22 @@ function tick() { // 한 번에 한 문장
   p.timer = window.setTimeout(tick, bad ? Math.max(ms, 1500) : ms);
 }
 
+/** 즉시 완료는 긴 문서에서 수 초 걸릴 수 있어 스피너를 먼저 그린 뒤 처리 */
+async function skipWithSpinner() {
+  if (!P || P.done) return;
+  busy('결과 정리하는 중…'); await nextPaint();
+  try { skipToEnd(); } finally { busy(null); }
+}
 function skipToEnd() { // 남은 문장을 한꺼번에 처리 — 기록·표시를 모아서 한 번에 붙인다
   const p = P;
   if (!p || p.done) return;
   clearTimeout(p.timer);
   clearNow();
   const jobs: BadgeJob[] = [], frag = document.createDocumentFragment(), hideOk = input('logBad').checked;
+  // 글자 조각 수만 개가 한꺼번에 페이드 효과를 시작하면 브라우저가 수십 초 멈춘다 → 한꺼번에 처리할 때는 효과를 끈다
+  const roots = [document.documentElement, R!.idoc.documentElement];
+  for (const r of roots) r.classList.add('__tv-bulk');
+  setTimeout(() => requestAnimationFrame(() => requestAnimationFrame(() => { for (const r of roots) r.classList.remove('__tv-bulk'); })), 0);
   while (p.ui < p.units.length) { const { U, job } = stepUnit(false); jobs.push(job); frag.append(logEl(job.n, U.c!, hideOk)); }
   while (p.k < p.ev.length) applyEv(p.ev[p.k++], false, [], []);
   $('log').append(frag);
@@ -1057,7 +1093,7 @@ function openLocal() {
   if (!/^https?:\/\//i.test(url)) { url = (isPrivateUrl('http://' + url) ? 'http://' : 'https://') + url; el.value = url; }
   srcWin = window.open(url, 'termcheck-src'); // noopener 없이 열어야 열린 페이지가 이 탭으로 보낼 수 있음
   if (!srcWin) { setStat('statH', '✗ 팝업이 차단되었어요. 브라우저 주소창의 팝업 차단을 풀어 주세요.', 'err'); return; }
-  setStat('statH', '새 탭에서 약관이 보이면 북마크 "📥 termcheck로 보내기"를 눌러 주세요. 기다리는 중…');
+  setStat('statH', '새 탭에서 약관이 보이면 북마크 "📥 termcheck로 보내기"를 눌러 주세요. 기다리는 중…', 'busy');
 }
 
 function onImport(e: MessageEvent) {
@@ -1114,7 +1150,7 @@ async function loadUrl() {
   // 로컬에서 실행 중이면 자기 서버가 다 읽을 수 있음. 배포 환경의 사내·로컬 주소는 서버를 건너뜀(접속 불가).
   // 직접 읽기는 대상 서버가 CORS를 허용해야 해서 대부분 실패 → 도우미를 먼저
   const routes: Route[] = appIsLocal ? ['server'] : priv ? ['helper', 'direct'] : ['server', 'helper', 'direct'];
-  btn('btnUrl').disabled = true;
+  btn('btnUrl').disabled = true; btn('btnUrl').classList.add('busy');
   let got: Got | null = null, used: Route = routes[0], lna: PermissionState | 'unknown' = 'unknown';
   try {
     for (const rt of routes) {
@@ -1123,7 +1159,7 @@ async function loadUrl() {
         lna = await lnaState();
         if (lna === 'denied') break;
       }
-      setStat('statH', `불러오는 중… (${ROUTE_NAME[rt]}) ${url}` + (toLocal && lna === 'prompt' ? '\n' + LNA_ASK : ''));
+      setStat('statH', `불러오는 중… (${ROUTE_NAME[rt]}) ${url}` + (toLocal && lna === 'prompt' ? '\n' + LNA_ASK : ''), 'busy');
       try { got = await fetchRoute(rt, url, input('oInsecure').checked); used = rt; break; }
       catch (e) {
         const er = e as Error & { status?: number };
@@ -1132,7 +1168,7 @@ async function loadUrl() {
       }
     }
   } finally {
-    btn('btnUrl').disabled = false;
+    btn('btnUrl').disabled = false; btn('btnUrl').classList.remove('busy');
   }
   if (!got) {
     input('urlL').value = url;
@@ -1292,7 +1328,7 @@ export function mountVerifier(): () => void {
   }, { signal });
 
   btn('btnPlay').onclick = () => { if (!P || P.done) return; P.playing = !P.playing; updatePlayBtn(); clearTimeout(P.timer); if (P.playing) tick(); };
-  btn('btnSkip').onclick = skipToEnd;
+  btn('btnSkip').onclick = () => { void skipWithSpinner(); };
   btn('btnReport').onclick = openReport;
   btn('rdClose').onclick = () => $<HTMLDialogElement>('reportDlg').close();
   btn('rdCopy').onclick = () => reportCopy('text', btn('rdCopy'));

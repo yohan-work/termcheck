@@ -25,6 +25,7 @@ noscript { display:none !important; }
 @keyframes tvpop { from { transform:scale(2.2); opacity:0; } to { transform:scale(1); opacity:1; } }
 .tvruler { position:absolute; left:0; right:0; pointer-events:none; z-index:2147483000; background:rgba(250,204,21,.16); border-top:2px solid #f59e0b; border-bottom:2px solid #f59e0b; transition:top .25s ease, height .25s ease; }
 .__tv-ok, .__tv-df { transition:background-color .3s, opacity .3s; }
+.__tv-bulk .__tv-ok, .__tv-bulk .__tv-df, .__tv-bulk .tvbadge { transition:none !important; animation:none !important; }
 .__tv-p { background:transparent !important; color:inherit !important; outline:none !important; opacity:.35; }
 .__tv-mk.__tv-p { display:none; }
 .__tv-now { background:#fde047 !important; outline:2px solid #eab308 !important; opacity:1 !important; }
