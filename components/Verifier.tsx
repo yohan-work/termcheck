@@ -179,6 +179,9 @@ export default function Verifier() {
               <span className="range" title="비교 범위">범위 <b id="rangeLbl">화면 전체</b></span>
               <button className="sm hidden" id="btnClearSel" title="비교 범위를 화면 전체로 되돌림">해제</button>
               <span className="spacer" />
+              <label className="hl" title="끄면 대조 표시를 모두 숨겨 원래 문서 모양 그대로 볼 수 있어요">
+                <input type="checkbox" id="oMarks" defaultChecked /> 표시
+              </label>
               <button className="sm" id="btnPick" title="화면에서 약관 영역을 클릭해 비교 범위로 지정">🎯 범위 클릭</button>
               <label className="hl" title="사이트의 스크립트를 실행해 실제 화면에 가깝게 띄웁니다. 팝업 버튼 등도 눌러볼 수 있습니다.">
                 <input type="checkbox" id="oJs" defaultChecked /> 스크립트

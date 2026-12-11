@@ -151,7 +151,7 @@ function paint(S: Side, grp: Int32Array, groups: Group[], side: 'A' | 'B', root:
     const g = groups[gi], mk = doc.createElement('span');
     mk.className = '__tv-mk __tv-p'; mk.dataset.g = String(gi);
     const label = (t = '') => t.trim() ? t : '띄어쓰기'; // 공백만 빠지거나 더해진 경우 빈 표시 대신 이름으로
-    mk.textContent = side === 'B' ? '⚠ 누락: ' + label(g.textA) : '⚠ 화면에만 있음: ' + label(g.textB);
+    mk.dataset.label = side === 'B' ? '누락: ' + label(g.textA) : '화면에만 있음: ' + label(g.textB); // 글자로 넣지 않아 문장 모양이 그대로
     mk.title = side === 'B' ? 'Word 원문에는 있으나 화면에 없는 내용:\n' + g.textA : '화면에는 있으나 Word 원문에 없는 내용:\n' + g.textB;
     if (c > 0 && spans.length) findSpan(spans, c - 1).el.after(mk); else if (spans.length) spans[0].el.before(mk); else root.prepend(mk);
     const arr = marks.get(gi);
@@ -459,6 +459,7 @@ async function run(): Promise<RunState | null> {
     if (!idoc.getElementById('tvcss')) idoc.head.insertAdjacentHTML('beforeend', TV_STYLE_TAG);
     hookFrame(idoc);
   }
+  applyMarks();
   const iwin = fr.contentWindow!;
   const o: NormOpts = { ignoreSpace: input('oSp').checked, ignoreBreak: input('oBr').checked, unify: input('oUni').checked, ign: new Set([...input('oIgn').value].filter(c => !isWs(c.codePointAt(0)!))) };
   const sel = input('oSel').value.trim();
@@ -946,6 +947,13 @@ function reportCsv() {
   setTimeout(() => URL.revokeObjectURL(url), 1000);
 }
 
+/** "표시" 체크 해제 → Word·화면 양쪽의 대조 표시를 숨겨 원래 문서 모양 그대로 보기 */
+function applyMarks() {
+  const off = !input('oMarks').checked;
+  $('result').classList.toggle('__tv-off', off);
+  $<HTMLIFrameElement>('paneB').contentDocument?.documentElement.classList.toggle('__tv-off', off);
+}
+
 function flash(el: HTMLElement) { el.scrollIntoView({ block: 'center' }); el.classList.add('__tv-fl'); setTimeout(() => el.classList.remove('__tv-fl'), 1300); }
 
 function go(g: number) {
@@ -1275,6 +1283,7 @@ export function mountVerifier(): () => void {
   input('urlH').addEventListener('keydown', e => { if (e.key === 'Enter') loadUrl(); }, { signal });
   btn('btnReload').onclick = () => { forceReload = true; if (area('textH').value.trim()) run(); };
   btn('btnPick').onclick = startPick;
+  input('oMarks').onchange = applyMarks;
   btn('btnSample').onclick = loadSample;
 
   window.__tv = { loadDocx, run, src, get R() { return R; } };
