@@ -205,7 +205,8 @@ export default function Verifier() {
               <div className="ctl">
                 <button id="btnPlay" className="play">⏸ 일시정지</button>
                 <button id="btnSkip">즉시 완료</button>
-                <button id="btnReplay" title="처음부터 다시">↺</button>
+                <button id="btnReport" className="report" disabled title="붙임·조·항·호 위치별로 어떻게 고칠지 표로 정리">수정 요청 정리 보기</button>
+                <button id="btnReplay" title="처음부터 다시 보기">↺</button>
               </div>
               <div className="ctl2">
                 <select id="speed" defaultValue="1500" title="문장 하나를 보여주는 시간 (긴 문장은 더 길게)">
@@ -253,6 +254,27 @@ export default function Verifier() {
             </details>
           </aside>
         </div>
+
+        <dialog id="reportDlg" className="rdlg">
+          <div className="rdhd">
+            <div className="rdt">
+              <h2>수정 요청 정리</h2>
+              <p id="rdSub" />
+            </div>
+            <span className="spacer" />
+            <button id="rdCopy" title="담당자에게 보내기 좋은 한 줄씩 텍스트">텍스트 복사</button>
+            <button id="rdTsv" title="엑셀·구글 시트에 붙여넣기">엑셀용 복사</button>
+            <button id="rdCsv">CSV 저장</button>
+            <button id="rdClose" className="ghost" aria-label="닫기">✕</button>
+          </div>
+          <div className="rdbody">
+            <table className="rtbl">
+              <thead><tr><th>#</th><th>위치</th><th>구분</th><th>현재 화면</th><th>원문대로 수정</th></tr></thead>
+              <tbody id="rdRows" />
+            </table>
+          </div>
+          <p className="rdft">위치는 Word 원문의 붙임·조·항·호 번호와 표의 행·열 머리글로 자동으로 찾은 값입니다. 행을 누르면 해당 위치로 이동합니다.</p>
+        </dialog>
       </div>
     </>
   );

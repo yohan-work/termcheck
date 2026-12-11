@@ -4,6 +4,8 @@ import { collect, normalize, isWs, F_BOLD, F_UNDER, F_COLOR, F_LIGHT, F_SKIP, FM
 import { computeDiff } from './diffClient';
 import type { DiffResult, Group, GroupType } from './diff';
 import { TV_STYLE_TAG } from './frameStyles';
+import { saveInputs, loadInputs } from './persist';
+import { buildLocator, buildRows, rowLine, toTsv, toCsv, type ReportRow } from './report';
 
 /* ───────────── 타입 ───────────── */
 interface Span { s: number; e: number; el: HTMLElement }
@@ -11,7 +13,7 @@ interface Painted { spans: Span[]; marks: Map<number, HTMLElement[]> }
 interface RunState {
   A: Side; B: Side; D: DiffResult; spA: Span[]; spB: Span[];
   mkA: Map<number, HTMLElement[]>; mkB: Map<number, HTMLElement[]>; items: HTMLElement[]; idoc: Document;
-  fg: FmtGroup[]; fItems: HTMLElement[];
+  fg: FmtGroup[]; fItems: HTMLElement[]; rep: ReportRow[];
 }
 /** 서식 불일치: 글자는 같은데 굵게·밑줄·글자색이 다른 구간 (cp 인덱스, fa/fb는 서식 비트) */
 interface FmtGroup { a0: number; a1: number; b0: number; b1: number; fa: number; fb: number }
@@ -41,7 +43,30 @@ const visible = (e: Element) => e.getClientRects().length > 0;
 function setStat(id: string, msg: string, cls = '') { const e = $(id); e.textContent = msg; e.className = 'stat ' + cls; }
 
 /* ───────────── 상태 ───────────── */
-const src: { word: HTMLElement | null; wordInfo: DocxInfo | null; wordName: string; htmlName: string } = { word: null, wordInfo: null, wordName: '', htmlName: '' };
+const src: { word: HTMLElement | null; wordInfo: DocxInfo | null; wordName: string; htmlName: string; docx: ArrayBuffer | null } = { word: null, wordInfo: null, wordName: '', htmlName: '', docx: null };
+/** 새로고침 후 복원할 비교 규칙 */
+const OPT_IDS = ['oBr', 'oSp', 'oUni', 'oFmt', 'oNum', 'oHid', 'oIgn', 'oSel', 'oJs'];
+function persist() {
+  const opts: Record<string, boolean | string> = {};
+  for (const id of OPT_IDS) { const el = input(id); opts[id] = el.type === 'checkbox' ? el.checked : el.value; }
+  void saveInputs({ docx: src.word ? src.docx : null, wordName: src.wordName, textW: area('textW').value, html: area('textH').value, htmlName: src.htmlName, opts });
+}
+/** 저장해 둔 입력값을 되살린다. 결과 화면에서 새로고침했다면 같은 대조를 다시 실행해 결과 화면에 머문다. */
+async function restore(toResult: boolean) {
+  if (toResult) { showView('result', false); setLive('', '', '이전 결과 불러오는 중…', ''); }
+  const v = await loadInputs();
+  if (v) {
+    for (const id of OPT_IDS) { const el = input(id), x = v.opts[id]; if (x == null) continue; if (el.type === 'checkbox') el.checked = !!x; else el.value = String(x); }
+    if (v.docx) await loadDocx(v.docx, v.wordName);
+    else if (v.textW) { area('textW').value = v.textW; src.word = null; src.wordInfo = null; setStat('statW', '✓ 붙여넣은 텍스트를 원문으로 사용합니다.', 'good'); }
+    if (v.html) { area('textH').value = v.html; src.htmlName = v.htmlName; setStat('statH', `✓ ${v.htmlName || '화면'} 불러옴`, 'good'); }
+    updateReady();
+  }
+  if (!toResult) return;
+  if (v && (v.docx || v.textW.trim()) && v.html.trim() && await run()) { skipToEnd(); return; } // 다시 보여 줄 때는 재생 없이 바로 결과
+  history.replaceState(null, '', location.pathname + location.search); // 복원할 입력이 없으면 입력 화면으로
+  showView('setup', false);
+}
 
 /* ───────────── 화면 전환: 입력 ↔ 결과 (브라우저 뒤로 가기 지원) ───────────── */
 type View = 'setup' | 'result';
@@ -190,7 +215,7 @@ function goFmt(fi: number) {
 async function loadDocx(buf: ArrayBuffer, name?: string) {
   try {
     const { root, info } = await parseDocx(buf);
-    src.word = root; src.wordInfo = info; src.wordName = name || 'docx'; area('textW').value = '';
+    src.word = root; src.wordInfo = info; src.wordName = name || 'docx'; src.docx = buf; area('textW').value = '';
     setStat('statW', `✓ ${name || 'docx'} — 문단 ${info.paras}개, 표 ${info.tables}개 추출`, 'good');
   } catch (e) {
     src.word = null; src.wordInfo = null;
@@ -409,6 +434,7 @@ async function run(): Promise<RunState | null> {
     return null;
   }
   buildWord(paneA);
+  persist();
   $('setupErr').textContent = '';
   R = null;
   showView('result');
@@ -482,6 +508,7 @@ async function run(): Promise<RunState | null> {
   D.groups.forEach(g => { g.textA = txt(SA, g.a0, g.a1); g.textB = txt(SB, g.b0, g.b1); g.type = g.a1 > g.a0 && g.b1 > g.b0 ? 'chg' : g.a1 > g.a0 ? 'miss' : 'add'; });
   const fmtOn = input('oFmt').checked && !!src.word; // 붙여넣은 텍스트에는 서식 정보가 없음
   const fg = fmtOn ? fmtGroups(SA, SB, D) : [];
+  const rep = buildRows(SA, SB, D.groups, fg, buildLocator(paneA, SA)); // 칠하기 전에 (Word 글자 노드가 그대로일 때)
   const pA = paint(SA, D.ga, D.groups, 'A', paneA, document, fg.flatMap(g => [g.a0, g.a1])),
     pB = paint(SB, D.gb, D.groups, 'B', broot, idoc, fg.flatMap(g => [g.b0, g.b1]));
   markFmt(pA.spans, fg, 'a'); markFmt(pB.spans, fg, 'b');
@@ -521,7 +548,7 @@ async function run(): Promise<RunState | null> {
   $('fmtCnt').textContent = fg.length ? String(fg.length) : '';
   $('sFmt').textContent = fg.length.toLocaleString();
   $('sFmt').parentElement!.classList.toggle('on', fg.length > 0);
-  R = { A: SA, B: SB, D, spA: pA.spans, spB: pB.spans, mkA: pA.marks, mkB: pB.marks, items, idoc, fg, fItems };
+  R = { A: SA, B: SB, D, spA: pA.spans, spB: pB.spans, mkA: pA.marks, mkB: pB.marks, items, idoc, fg, fItems, rep };
   curG = -1;
 
   // 경고
@@ -803,6 +830,7 @@ function startPlay() {
   P = { ev, units: buildUnits(ev, r.A), ui: 0, k: 0, ia: 0, ib: 0, pa: 0, pb: 0, eq: 0, df: 0, now: [], badges: [], slots: {}, inconsistent: false, playing: true, done: false, timer: 0, rulerB: null };
   $('log').textContent = ''; $('logCnt').textContent = '';
   btn('btnPlay').disabled = btn('btnSkip').disabled = false;
+  btn('btnReport').disabled = true; btn('btnReport').classList.remove('hot');
   btn('btnPrev').disabled = btn('btnNext').disabled = true;
   $('paneA').scrollTop = 0;
   r.idoc.defaultView?.scrollTo(0, 0);
@@ -870,12 +898,52 @@ function finish() {
   btn('btnPrev').disabled = btn('btnNext').disabled = !D.groups.length;
   btn('btnPlay').disabled = btn('btnSkip').disabled = true;
   btn('btnPlay').textContent = '✔ 완료';
+  btn('btnReport').disabled = !ok || !R!.rep.length; btn('btnReport').classList.toggle('hot', ok && R!.rep.length > 0);
+  btn('btnReport').textContent = R!.rep.length ? `수정 요청 정리 보기 (${R!.rep.length}건)` : '수정할 내용 없음';
   for (const it of R!.items) it.classList.remove('hidden');
   $('listCnt').textContent = D.groups.length ? String(D.groups.length) : '';
   if (!D.groups.length) $('list').innerHTML = '<div class="none">불일치 없음<br><span style="font-weight:400;color:var(--sub)">비교 대상 ' + A.cp.length.toLocaleString() + '자가 모두 일치합니다.</span></div>';
   setLive('', '', pass ? (nf ? `대조 완료 · 글자는 모두 일치, 서식 차이 ${nf}건` : `대조 완료 · 문장 ${p.units.length}개 모두 일치`) : ok ? `대조 완료 · 문장 ${badU}개에서 불일치` : '내부 검증 실패 — 결과를 신뢰하지 마세요', pass && !nf ? 'ok' : 'bad');
   if (ok && !pass) $('lvHint').textContent = `누락 ${cntT('miss')} · 추가 ${cntT('add')} · 변경 ${cntT('chg')}${nf ? ` · 서식 ${nf}` : ''} — ‹ › 로 하나씩 볼 수 있어요.`;
   else if (ok && nf) $('lvHint').textContent = '"서식" 탭에서 굵게·밑줄·글자색 차이를 확인하세요.';
+}
+
+/* ───────────── 수정 요청 정리 ───────────── */
+function reportHeader() {
+  const d = new Date(), day = `${d.getFullYear()}-${String(d.getMonth() + 1).padStart(2, '0')}-${String(d.getDate()).padStart(2, '0')}`;
+  const nT = R!.rep.filter(r => r.kind !== '서식').length, nF = R!.rep.length - nT;
+  return { day, sub: `원문 ${src.word ? src.wordName : '붙여넣은 텍스트'} · 화면 ${src.htmlName || '붙여넣은 HTML'} · ${day}`, cnt: `글자 ${nT}건 · 서식 ${nF}건` };
+}
+function openReport() {
+  if (!R) return;
+  const h = reportHeader(), piece = (p: { l: string; m: string; r: string }) =>
+    p.l + p.m + p.r ? esc(p.l) + (p.m ? `<mark>${esc(p.m).replace(/ /g, '<i class="sp"> </i>')}</mark>` : '<mark class="ins"></mark>') + esc(p.r) : '<span class="nil">(없음)</span>';
+  $('rdSub').textContent = `${h.sub} · ${h.cnt}`;
+  $('rdRows').innerHTML = R.rep.map((r, i) => `<tr data-i="${i}"><td class="n">${i + 1}</td><td class="loc">${esc(r.loc)}</td><td><span class="kd${r.kind === '서식' ? ' f' : ''}">${r.kind}</span></td>` +
+    (r.kind === '서식'
+      ? `<td>${esc(r.cur.m)} <small>${esc(r.curNote!)}</small></td><td><b>${esc(r.fix.m)}</b> <small class="act">${esc(r.fixNote!)}</small></td>`
+      : `<td>${piece(r.cur)}</td><td class="fx">${piece(r.fix)}</td>`) + '</tr>').join('');
+  $<HTMLDialogElement>('reportDlg').showModal();
+}
+function reportGo(i: number) {
+  const r = R?.rep[i]; if (!r) return;
+  $<HTMLDialogElement>('reportDlg').close();
+  if (r.fi != null) { document.querySelector<HTMLButtonElement>('.rtab[data-t="fmt"]')?.click(); goFmt(r.fi); }
+  else if (r.gi != null) { document.querySelector<HTMLButtonElement>('.rtab[data-t="list"]')?.click(); go(r.gi); }
+}
+async function reportCopy(kind: 'text' | 'tsv', b: HTMLButtonElement) {
+  if (!R) return;
+  const h = reportHeader();
+  const s = kind === 'tsv' ? toTsv(R.rep) : [`[수정 요청] ${h.sub}`, h.cnt, '', ...R.rep.map(rowLine)].join('\n');
+  const old = b.textContent;
+  try { await navigator.clipboard.writeText(s); b.textContent = '복사됨 ✓'; } catch { b.textContent = '복사 실패'; }
+  setTimeout(() => (b.textContent = old), 1500);
+}
+function reportCsv() {
+  if (!R) return;
+  const a = document.createElement('a'), url = URL.createObjectURL(new Blob([toCsv(R.rep)], { type: 'text/csv;charset=utf-8' }));
+  a.href = url; a.download = `수정요청_${reportHeader().day}.csv`; a.click();
+  setTimeout(() => URL.revokeObjectURL(url), 1000);
 }
 
 function flash(el: HTMLElement) { el.scrollIntoView({ block: 'center' }); el.classList.add('__tv-fl'); setTimeout(() => el.classList.remove('__tv-fl'), 1300); }
@@ -1146,7 +1214,7 @@ export function mountVerifier(): () => void {
   }, { signal });
 
   // 결과 화면은 히스토리 한 칸 — 브라우저 뒤로 가기로 입력 화면 복귀
-  if (location.hash === RESULT_HASH) history.replaceState(null, '', location.pathname + location.search); // 새로고침하면 입력값이 없으므로 입력 화면부터
+  void restore(location.hash === RESULT_HASH); // 새로고침: 입력값 복원, 결과 화면이었다면 결과까지 다시
   window.addEventListener('popstate', () => {
     if (location.hash === RESULT_HASH && R) showView('result', false);
     else showView('setup', false);
@@ -1177,6 +1245,13 @@ export function mountVerifier(): () => void {
 
   btn('btnPlay').onclick = () => { if (!P || P.done) return; P.playing = !P.playing; updatePlayBtn(); clearTimeout(P.timer); if (P.playing) tick(); };
   btn('btnSkip').onclick = skipToEnd;
+  btn('btnReport').onclick = openReport;
+  btn('rdClose').onclick = () => $<HTMLDialogElement>('reportDlg').close();
+  btn('rdCopy').onclick = () => reportCopy('text', btn('rdCopy'));
+  btn('rdTsv').onclick = () => reportCopy('tsv', btn('rdTsv'));
+  btn('rdCsv').onclick = reportCsv;
+  $('rdRows').onclick = e => { const tr = closestIn(e.target, 'tr[data-i]'); if (tr) reportGo(+tr.dataset.i!); };
+  $('reportDlg').onclick = e => { if (e.target === $('reportDlg')) $<HTMLDialogElement>('reportDlg').close(); };
   btn('btnReplay').onclick = rerun;
   input('logBad').onchange = () => { const only = input('logBad').checked; $('log').querySelectorAll('.lg').forEach(d => d.classList.toggle('hidden', only && d.classList.contains('ok'))); };
   const tabs = document.querySelectorAll<HTMLButtonElement>('.rtab');
