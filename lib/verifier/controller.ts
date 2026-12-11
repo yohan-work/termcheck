@@ -680,26 +680,136 @@ function decodeHtml(buf: ArrayBuffer, cs: string | null) {
   try { return new TextDecoder(cs.toLowerCase()).decode(buf); } catch { return new TextDecoder('utf-8').decode(buf); }
 }
 
+/* ───────────── 로컬·사내 페이지 가져오기 (북마크) ─────────────
+ * 배포된 서버는 사용자의 localhost·사내망에 접속할 수 없으므로, 사용자의 브라우저에서 연 페이지의 DOM을
+ * 북마크 스크립트로 직렬화해 postMessage로 이 탭에 보낸다. 받는 쪽은 이 탭이 연 창(또는 이 탭을 연 창)만 믿는다. */
+const appIsLocal = typeof location !== 'undefined' && /^(localhost|127\.0\.0\.1|\[::1\])$/.test(location.hostname);
+const MSG = 'termcheck-import', ACK = 'termcheck-ack';
+let srcWin: Window | null = null;
+
+function isPrivateUrl(u: string) {
+  let h: string;
+  try { h = new URL(u).hostname.toLowerCase().replace(/^\[|\]$/g, ''); } catch { return false; }
+  if (h === 'localhost' || h.endsWith('.localhost') || h === '0.0.0.0' || h === '::1') return true;
+  if (/\.(local|internal|lan|intranet|corp|home)$/.test(h) || !h.includes('.') && !h.includes(':')) return true; // 사내 단일 이름 (예: devserver)
+  const m = h.match(/^(\d+)\.(\d+)\.\d+\.\d+$/);
+  if (m) { const a = +m[1], b = +m[2]; return a === 10 || a === 127 || (a === 172 && b >= 16 && b <= 31) || (a === 192 && b === 168) || (a === 169 && b === 254); }
+  return /^f[cd]|^fe80/.test(h);
+}
+
+
+function bookmarklet(origin: string) {
+  const code = `(function(){var O=${JSON.stringify(origin)},done=false;
+var d=document.documentElement.cloneNode(true);d.querySelectorAll('script,noscript').forEach(function(e){e.remove()});
+var m={tv:'${MSG}',html:'<!doctype html>'+d.outerHTML,url:location.href,title:document.title};
+function toast(t){var x=document.createElement('div');x.textContent=t;x.style.cssText='position:fixed;top:16px;right:16px;z-index:2147483647;background:#191f28;color:#fff;font:600 14px/1.5 -apple-system,sans-serif;padding:12px 16px;border-radius:12px;box-shadow:0 8px 24px rgba(0,0,0,.3)';document.body.appendChild(x);setTimeout(function(){x.remove()},4000)}
+function ok(e){if(e.origin===O&&e.data==='${ACK}'&&!done){done=true;removeEventListener('message',ok);toast('✓ termcheck로 보냈어요. termcheck 탭으로 돌아가세요.');try{e.source.focus()}catch(_){}}}
+addEventListener('message',ok);
+if(window.opener){try{window.opener.postMessage(m,O)}catch(_){}}
+setTimeout(function(){if(done)return;var w=window.open(O+'/','_blank');if(!w){toast('팝업이 차단되어 termcheck를 열 수 없어요.');return}
+var n=0,t=setInterval(function(){if(done||++n>40){clearInterval(t);return}try{w.postMessage(m,O)}catch(_){}},500)},window.opener?1500:0)})()`;
+  return 'javascript:' + encodeURIComponent(code.replace(/\n/g, ''));
+}
+
+function openLocal() {
+  const el = input('urlL');
+  let url = el.value.trim();
+  if (!url) { setStat('statH', '✗ 열 주소를 입력해 주세요.', 'err'); return; }
+  if (!/^https?:\/\//i.test(url)) { url = (isPrivateUrl('http://' + url) ? 'http://' : 'https://') + url; el.value = url; }
+  srcWin = window.open(url, 'termcheck-src'); // noopener 없이 열어야 열린 페이지가 이 탭으로 보낼 수 있음
+  if (!srcWin) { setStat('statH', '✗ 팝업이 차단되었어요. 브라우저 주소창의 팝업 차단을 풀어 주세요.', 'err'); return; }
+  setStat('statH', '새 탭에서 약관이 보이면 북마크 "📥 termcheck로 보내기"를 눌러 주세요. 기다리는 중…');
+}
+
+function onImport(e: MessageEvent) {
+  const d = e.data as { tv?: string; html?: unknown; url?: unknown } | null;
+  if (!d || d.tv !== MSG || typeof d.html !== 'string' || typeof d.url !== 'string') return;
+  if (!e.source || (e.source !== srcWin && e.source !== window.opener)) return; // 이 탭이 연 창, 또는 이 탭을 연 창만
+  if (d.html.length > 30 * 1024 * 1024) { setStat('statH', '✗ 페이지가 너무 큽니다.', 'err'); return; }
+  (e.source as Window).postMessage(ACK, e.origin);
+  input('urlL').value = d.url;
+  setScreenHtml(d.html, d.url, '', true);
+  try { window.focus(); } catch { /* 무시 */ }
+}
+
+/* URL 읽기 경로 — 배포 환경에서는 서버가 사용자 PC·사내망에 접속할 수 없으므로 여러 길을 차례로 시도한다.
+ *  direct: 브라우저가 직접 (대상 서버가 CORS를 허용할 때만)
+ *  server: 이 사이트의 /api/proxy (localhost에서 실행 중일 때만 켜져 있음)
+ *  helper: 사용자 PC에서 실행 중인 termcheck(http://127.0.0.1:8765)의 /api/proxy */
+type Route = 'direct' | 'server' | 'helper';
+const HELPER = 'http://127.0.0.1:8765';
+const ROUTE_NAME: Record<Route, string> = { direct: '브라우저에서 직접', server: '서버를 통해', helper: '내 PC의 termcheck 도우미로' };
+interface Got { buf: ArrayBuffer; cs: string | null; final: string }
+
+/** Chrome '로컬 네트워크 접근' 권한 상태 (공개 사이트 → 내 PC·사내망 요청 전에 사용자 허용이 필요) */
+async function lnaState(): Promise<PermissionState | 'unknown'> {
+  for (const name of ['local-network-access', 'loopback-network']) {
+    try { return (await navigator.permissions.query({ name } as unknown as PermissionDescriptor)).state; } catch { /* 지원 안 함 */ }
+  }
+  return 'unknown';
+}
+const LNA_ASK = '주소창 아래에 "로컬 네트워크의 기기에 액세스" 허용 창이 뜨면 「허용」을 눌러 주세요. (처음 한 번만)';
+const LNA_DENIED = '이 사이트의 "로컬 네트워크 접근"이 차단돼 있어요. 주소창 왼쪽 아이콘 → 사이트 설정에서 「허용」으로 바꾼 뒤 다시 불러오기를 눌러 주세요.';
+
+async function fetchRoute(route: Route, url: string, insecure: boolean): Promise<Got> {
+  if (route === 'direct') {
+    const r = await fetch(url, { mode: 'cors', cache: 'no-store', credentials: 'omit', signal: AbortSignal.timeout(90000), // 허용 창을 누를 시간
+      ...({ targetAddressSpace: isPrivateUrl(url) ? 'local' : undefined } as object) }); // Chrome 로컬 네트워크 접근 허용 요청
+    if (!r.ok) throw new Error(`HTTP ${r.status}`);
+    const m = /charset\s*=\s*["']?([^;"'\s]+)/i.exec(r.headers.get('content-type') ?? '');
+    return { buf: await r.arrayBuffer(), cs: m ? m[1] : null, final: r.url || url };
+  }
+  const base = route === 'helper' ? HELPER : '';
+  const r = await fetch(base + '/api/proxy?url=' + encodeURIComponent(url) + (insecure ? '&insecure=1' : ''),
+    { cache: 'no-store', signal: AbortSignal.timeout(route === 'helper' ? 90000 : 30000), ...(route === 'helper' ? { targetAddressSpace: 'loopback' } as object : {}) });
+  if (!r.ok) { const e = new Error(await r.text()) as Error & { status?: number }; e.status = r.status; throw e; }
+  return { buf: await r.arrayBuffer(), cs: r.headers.get('X-Charset'), final: decodeURIComponent(r.headers.get('X-Final-Url') || encodeURIComponent(url)) };
+}
+
 async function loadUrl() {
   const urlInput = input('urlH');
   let url = urlInput.value.trim();
   if (!url) { setStat('statH', '✗ URL을 입력해 주세요.', 'err'); return; }
-  if (!/^https?:\/\//i.test(url)) { url = 'https://' + url; urlInput.value = url; }
-  setStat('statH', '불러오는 중… ' + url);
+  if (!/^https?:\/\//i.test(url)) { url = (isPrivateUrl('http://' + url) ? 'http://' : 'https://') + url; urlInput.value = url; }
+  const priv = isPrivateUrl(url);
+  // 로컬에서 실행 중이면 자기 서버가 다 읽을 수 있음. 배포 환경의 사내·로컬 주소는 서버를 건너뜀(접속 불가).
+  // 직접 읽기는 대상 서버가 CORS를 허용해야 해서 대부분 실패 → 도우미를 먼저
+  const routes: Route[] = appIsLocal ? ['server'] : priv ? ['helper', 'direct'] : ['server', 'helper', 'direct'];
   btn('btnUrl').disabled = true;
-  let html: string, final = url;
+  let got: Got | null = null, used: Route = routes[0], lna: PermissionState | 'unknown' = 'unknown';
   try {
-    const r = await fetch('/api/proxy?url=' + encodeURIComponent(url) + (input('oInsecure').checked ? '&insecure=1' : ''), { cache: 'no-store' });
-    if (!r.ok) throw new Error(await r.text());
-    final = decodeURIComponent(r.headers.get('X-Final-Url') || encodeURIComponent(url));
-    src.htmlName = final;
-    html = decodeHtml(await r.arrayBuffer(), r.headers.get('X-Charset'));
-  } catch (e) {
-    setStat('statH', '✗ ' + (e as Error).message, 'err');
-    return;
+    for (const rt of routes) {
+      const toLocal = rt === 'helper' || (rt === 'direct' && priv); // 공개 사이트 → 내 PC·사내망: 권한 필요
+      if (toLocal && !appIsLocal) {
+        lna = await lnaState();
+        if (lna === 'denied') break;
+      }
+      setStat('statH', `불러오는 중… (${ROUTE_NAME[rt]}) ${url}` + (toLocal && lna === 'prompt' ? '\n' + LNA_ASK : ''));
+      try { got = await fetchRoute(rt, url, input('oInsecure').checked); used = rt; break; }
+      catch (e) {
+        const er = e as Error & { status?: number };
+        // 서버·도우미가 사이트 오류(HTTP 4xx/5xx 등)를 돌려줬다면 길은 열린 것 → 그 메시지를 그대로 보여 줌
+        if (rt !== 'direct' && er.status && er.status !== 403) { setStat('statH', '✗ ' + er.message, 'err'); return; }
+      }
+    }
   } finally {
     btn('btnUrl').disabled = false;
   }
+  if (!got) {
+    input('urlL').value = url;
+    if (!appIsLocal && (lna === 'denied' || await lnaState() === 'denied')) { setStat('statH', '✗ ' + LNA_DENIED, 'err'); return; }
+    setStat('statH', appIsLocal ? '✗ 불러오지 못했습니다.' :
+      `✗ 이 주소를 읽지 못했어요. ${priv ? '배포된 서버는 내 PC·사내망에 접속할 수 없어요. ' : ''}` +
+      `내 PC에서 termcheck 도우미를 켜 두면(프로젝트 폴더에서 npm run dev) URL만 넣어도 바로 불러와요. ` +
+      `지금 바로 하려면 "로컬·사내" 탭의 북마크 방법을 쓰세요.`, 'err');
+    return;
+  }
+  setScreenHtml(decodeHtml(got.buf, got.cs), got.final, used === 'server' ? '' : ` (${ROUTE_NAME[used]} 불러옴)`);
+}
+
+/** 받아 온 HTML을 화면 입력으로 넣는다 (URL 불러오기·북마크 가져오기 공통). */
+function setScreenHtml(html: string, final: string, note = '', captured = false) {
+  src.htmlName = final;
   // 원래 사이트의 CSS·이미지가 보이도록 base 지정, 자동 이동 태그 제거
   html = html.replace(/<meta[^>]+http-equiv\s*=\s*["']?refresh[^>]*>/gi, '').replace(/<base\b[^>]*>/gi, '');
   const base = '<base href="' + final.replace(/"/g, '&quot;') + '">';
@@ -709,8 +819,8 @@ async function loadUrl() {
   const tmp = new DOMParser().parseFromString(html, 'text/html');
   tmp.querySelectorAll('script,style,noscript,template').forEach(e => e.remove());
   const textLen = (tmp.body?.textContent ?? '').replace(/\s+/g, '').length, scripts = (html.match(/<script\b/gi) || []).length;
-  setStat('statH', `✓ 불러옴 — 본문 글자 약 ${textLen.toLocaleString()}자${final !== url ? ' · 이동된 주소: ' + final : ''}`, 'good');
-  if (textLen < 300 && scripts) setStat('statH', `⚠ 불러왔지만 본문 글자가 약 ${textLen}자뿐입니다. 약관이 안 보인다면 자바스크립트로 내용을 그리거나 로그인이 필요한 페이지입니다. 그때는 실제 브라우저에서 약관을 띄운 뒤 개발자도구 → 약관 영역 → Copy outerHTML 해서 아래에 붙여넣어 주세요.`, 'err');
+  setStat('statH', `✓ ${captured ? '페이지에서 가져옴' : '불러옴'} — 본문 글자 약 ${textLen.toLocaleString()}자 · ${final}${note}`, 'good');
+  if (!captured && textLen < 300 && scripts) setStat('statH', `⚠ 불러왔지만 본문 글자가 약 ${textLen}자뿐입니다. 약관이 안 보인다면 자바스크립트로 내용을 그리거나 로그인이 필요한 페이지입니다. 그때는 실제 브라우저에서 약관을 띄운 뒤 개발자도구 → 약관 영역 → Copy outerHTML 해서 아래에 붙여넣어 주세요.`, 'err');
 }
 
 const TV_CLASSES = ['__tv-ok', '__tv-df', '__tv-ig', '__tv-mk'];
@@ -856,6 +966,12 @@ export function mountVerifier(): () => void {
   btn('btnNext').onclick = () => go(curG + 1);
   input('oJs').onchange = rerun; // 나머지 비교 규칙은 입력 화면에 있으므로 다음 "검증 실행" 때 적용
   btn('btnUrl').onclick = loadUrl;
+  const bm = $<HTMLAnchorElement>('bmLink');
+  bm.setAttribute('href', bookmarklet(location.origin)); // React는 javascript: 주소를 막으므로 직접 설정
+  bm.onclick = e => { e.preventDefault(); setStat('statH', '이 버튼은 누르는 게 아니라 북마크바로 끌어다 놓는 거예요. (북마크바가 안 보이면 ⌘/Ctrl+Shift+B)'); };
+  btn('btnOpenL').onclick = openLocal;
+  input('urlL').addEventListener('keydown', e => { if (e.key === 'Enter') openLocal(); }, { signal });
+  window.addEventListener('message', onImport, { signal });
   input('urlH').addEventListener('keydown', e => { if (e.key === 'Enter') loadUrl(); }, { signal });
   btn('btnReload').onclick = () => { forceReload = true; if (area('textH').value.trim()) run(); };
   btn('btnPick').onclick = startPick;
