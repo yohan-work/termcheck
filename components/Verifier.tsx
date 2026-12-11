@@ -3,6 +3,7 @@
 import { useEffect, useState } from 'react';
 import { mountVerifier } from '@/lib/verifier/controller';
 import { TV_CSS } from '@/lib/verifier/frameStyles';
+import { Logo } from './Logo';
 
 type WMode = 'file' | 'paste';
 type HMode = 'url' | 'local' | 'file' | 'paste';
@@ -26,9 +27,8 @@ export default function Verifier() {
     <>
       <style id="tvcss" dangerouslySetInnerHTML={{ __html: TV_CSS }} />
       <div className="topbar">
-        <div className="brand"><i>✓</i>약관 검증기</div>
+        <Logo />
         <span className="spacer" />
-        <nav><span>🔒 모든 처리는 이 컴퓨터 안에서만</span></nav>
       </div>
 
       {/* ───────── 1. 입력 화면 ───────── */}
@@ -129,6 +129,7 @@ export default function Verifier() {
               <label><input type="checkbox" id="oBr" defaultChecked /><span><b>줄바꿈·탭 차이 무시</b><small>문단·줄이 나뉜 위치, Word 탭은 비교하지 않아요</small></span></label>
               <label><input type="checkbox" id="oSp" /><span><b>띄어쓰기 차이 무시</b><small>꺼 두면 띄어쓰기 한 칸까지 확인해요 (권장)</small></span></label>
               <label><input type="checkbox" id="oUni" defaultChecked /><span><b>비슷한 문자 통일</b><small>“ ” → &quot; · ㆍ → · · – → - · 전각 → 반각</small></span></label>
+              <label><input type="checkbox" id="oFmt" defaultChecked /><span><b>서식 비교 (굵게·밑줄·글자색)</b><small>글자가 같아도 굵게·밑줄·색 글자·연한 회색이 다르면 따로 알려 줘요</small></span></label>
               <label><input type="checkbox" id="oNum" defaultChecked /><span><b>Word 자동번호 포함</b><small>1. 2. ① 같은 자동 번호도 비교해요</small></span></label>
               <label><input type="checkbox" id="oHid" defaultChecked /><span><b>화면의 숨김 요소 제외</b><small>화면에 보이지 않는 글자는 빼요</small></span></label>
               <label className="txt"><span><b>무시할 문자</b><small>여기 적은 글자는 비교에서 빼요</small></span><input type="text" id="oIgn" placeholder="예: •*□" /></label>
@@ -197,6 +198,7 @@ export default function Verifier() {
               <div id="prog"><i /></div>
               <div className="stats">
                 <div className="kv bad">불일치<b id="sDf">0</b></div>
+                <div className="kv bad">서식<b id="sFmt">0</b></div>
                 <div className="kv">일치 글자<b id="sEq">0</b></div>
               </div>
               <div className="sizes">Word <span id="sA">0</span>자 · 화면 <span id="sB">0</span>자 · <span id="sChk">자체 검증 -</span></div>
@@ -235,12 +237,14 @@ export default function Verifier() {
               <h3 className="rtabs">
                 <button className="rtab on" data-t="log">문장별 기록 <small id="logCnt" /></button>
                 <button className="rtab" data-t="list">불일치 <small className="cnt-bad" id="listCnt" /></button>
+                <button className="rtab" data-t="fmt">서식 <small className="cnt-bad" id="fmtCnt" /></button>
               </h3>
               <div id="logWrap">
                 <label className="lgf"><input type="checkbox" id="logBad" /> 불일치 문장만 보기</label>
                 <div id="log" />
               </div>
               <div id="list" className="hidden" />
+              <div id="fmtList" className="hidden" />
             </section>
 
             <details className="warnbox">

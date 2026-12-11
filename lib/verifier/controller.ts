@@ -1,6 +1,6 @@
 /* 검증기 화면 동작. 대조 결과는 수천 개의 span·기록을 직접 칠하고 지우므로 React 상태 대신 DOM을 직접 다룬다. */
 import { parseDocx, type DocxInfo } from './docx';
-import { collect, normalize, isWs, type Side, type NormOpts } from './text';
+import { collect, normalize, isWs, F_BOLD, F_UNDER, F_COLOR, F_LIGHT, F_SKIP, FMT_NAME, type Side, type NormOpts } from './text';
 import { computeDiff } from './diffClient';
 import type { DiffResult, Group, GroupType } from './diff';
 import { TV_STYLE_TAG } from './frameStyles';
@@ -11,7 +11,10 @@ interface Painted { spans: Span[]; marks: Map<number, HTMLElement[]> }
 interface RunState {
   A: Side; B: Side; D: DiffResult; spA: Span[]; spB: Span[];
   mkA: Map<number, HTMLElement[]>; mkB: Map<number, HTMLElement[]>; items: HTMLElement[]; idoc: Document;
+  fg: FmtGroup[]; fItems: HTMLElement[];
 }
+/** 서식 불일치: 글자는 같은데 굵게·밑줄·글자색이 다른 구간 (cp 인덱스, fa/fb는 서식 비트) */
+interface FmtGroup { a0: number; a1: number; b0: number; b1: number; fa: number; fb: number }
 interface Ev { a: number; b: number; g: number }
 interface UnitCheck { gs: Group[]; same: boolean; na: number; nb: number; a: string; b: string }
 interface Unit { k0: number; k1: number; a0: number; a1: number; b0: number; b1: number; elsA?: HTMLElement[]; elsB?: HTMLElement[]; c?: UnitCheck }
@@ -80,7 +83,7 @@ function findSpan(spans: Span[], c: number) {
   return spans[lo];
 }
 
-function paint(S: Side, grp: Int32Array, groups: Group[], side: 'A' | 'B', root: HTMLElement, doc: Document): Painted {
+function paint(S: Side, grp: Int32Array, groups: Group[], side: 'A' | 'B', root: HTMLElement, doc: Document, cuts: number[] = []): Painted {
   const { raw, segs, cp, ri, rl } = S, n = cp.length;
   const mark = new Int32Array(raw.length), rawCp = new Int32Array(raw.length).fill(-1), cut = new Uint8Array(raw.length + 1);
   for (let k = 0; k < n; k++) { const v = grp[k] >= 0 ? 3 + grp[k] : 1; for (let q = 0; q < rl[k]; q++) mark[ri[k] + q] = v; rawCp[ri[k]] = k; }
@@ -91,6 +94,7 @@ function paint(S: Side, grp: Int32Array, groups: Group[], side: 'A' | 'B', root:
     if (s === e) { empties.push([gi, s]); if (s < n) cut[ri[s]] = 1; }
   });
   for (const t of S.tok) if (t < n) cut[ri[t]] = 1; // 단어 단위로 쪼개 실시간 표시
+  for (const c of cuts) if (c < n) cut[ri[c]] = 1; // 서식 불일치 구간 경계
   const spans: Span[] = [], marks = new Map<number, HTMLElement[]>();
   for (const seg of segs) {
     const t = seg.node.nodeValue ?? '', frag = doc.createDocumentFragment();
@@ -131,6 +135,57 @@ function paint(S: Side, grp: Int32Array, groups: Group[], side: 'A' | 'B', root:
   return { spans, marks };
 }
 
+/* ───────────── 서식 비교 ───────────── */
+const F_MASK = F_BOLD | F_UNDER | F_COLOR | F_LIGHT;
+function fmtArr(S: Side) { // raw 위치별 서식 비트
+  const a = new Uint8Array(S.raw.length);
+  for (const sg of S.segs) a.fill(S.fmt.get(sg.start) ?? 0, sg.start, sg.start + sg.len);
+  return a;
+}
+/** 글자가 일치한 자리끼리 서식을 비교해, 같은 차이가 이어지는 구간을 한 건으로 묶는다. 띄어쓰기는 비교하지 않는다. */
+function fmtGroups(A: Side, B: Side, D: DiffResult): FmtGroup[] {
+  const fa = fmtArr(A), fb = fmtArr(B), out: FmtGroup[] = [];
+  let cur: FmtGroup | null = null;
+  for (let k = 0; k < A.cp.length; k++) {
+    const j = D.a2b[k];
+    if (j < 0) { cur = null; continue; }
+    if (A.cp[k] === ' ') continue;
+    const x = fa[A.ri[k]], y = fb[B.ri[j]];
+    if ((x | y) & F_SKIP) { cur = null; continue; }
+    const a = x & F_MASK, b = y & F_MASK;
+    if (a === b) { cur = null; continue; }
+    if (cur && cur.fa === a && cur.fb === b) { cur.a1 = k + 1; cur.b1 = j + 1; }
+    else { cur = { a0: k, a1: k + 1, b0: j, b1: j + 1, fa: a, fb: b }; out.push(cur); }
+  }
+  return out;
+}
+/** 예: "굵게·밑줄이 화면에 없음", "화면에만 색 글자" */
+function fmtLabel(g: FmtGroup) {
+  const miss = FMT_NAME.filter(([b]) => g.fa & b && !(g.fb & b)).map(([, n]) => n);
+  const add = FMT_NAME.filter(([b]) => g.fb & b && !(g.fa & b)).map(([, n]) => n);
+  return [miss.length ? `화면에 ${miss.join('·')} 빠짐` : '', add.length ? `화면에만 ${add.join('·')}` : ''].filter(Boolean).join(' · ');
+}
+function markFmt(spans: Span[], gs: FmtGroup[], side: 'a' | 'b') {
+  gs.forEach((g, fi) => {
+    const s0 = side === 'a' ? g.a0 : g.b0, s1 = side === 'a' ? g.a1 : g.b1;
+    if (!spans.length) return;
+    let i = spans.indexOf(findSpan(spans, s0));
+    for (; i < spans.length && spans[i].s < s1; i++) if (spans[i].e > s0) { spans[i].el.classList.add('__tv-fmt'); spans[i].el.dataset.f = String(fi); }
+  });
+}
+function goFmt(fi: number) {
+  if (!R || !R.fg[fi]) return;
+  if (P && P.playing) { P.playing = false; clearTimeout(P.timer); updatePlayBtn(); }
+  for (const root of [$('paneA'), R.idoc.body]) {
+    root.querySelectorAll('.__tv-cur').forEach(e => e.classList.remove('__tv-cur'));
+    const els = root.querySelectorAll('[data-f="' + fi + '"]');
+    els.forEach(e => e.classList.add('__tv-cur'));
+    els[0]?.scrollIntoView({ block: 'center' });
+  }
+  R.fItems.forEach((e, i) => e.classList.toggle('cur', i === fi));
+  R.fItems[fi]?.scrollIntoView({ block: 'nearest' });
+}
+
 /* ───────────── 입력 ───────────── */
 async function loadDocx(buf: ArrayBuffer, name?: string) {
   try {
@@ -157,7 +212,7 @@ function buildWord(container: HTMLElement) {
   container.textContent = '';
   if (src.word) {
     container.append(src.word.cloneNode(true));
-    if (!input('oNum').checked) container.querySelectorAll('.autonum').forEach(e => e.remove());
+    if (!input('oNum').checked) container.querySelectorAll('.autonum,.autogap').forEach(e => e.remove());
     return true;
   }
   const t = area('textW').value;
@@ -175,8 +230,132 @@ function wrapHtml(h: string) {
   return '<!doctype html><html><head><meta charset="utf-8"><style>body{font:14px/1.6 -apple-system,"Apple SD Gothic Neo","Malgun Gothic",sans-serif;padding:16px;color:#222}table{border-collapse:collapse;width:100%}td,th{border:1px solid #ddd;padding:6px 8px}</style>' + TV_STYLE_TAG + '</head><body>' + h + '</body></html>';
 }
 
+/* ───────────── 화면의 CSS 글자(목록 번호·::before/::after)를 비교 대상으로 ─────────────
+ * <ol>의 "1." "①", ::before로 붙인 "※" 같은 글자는 DOM 글자가 아니라 비교에서 빠진다.
+ * 대조 직전에 같은 글자를 실제 span(.__tv-pseudo)으로 넣고 원래 CSS 표시는 꺼서, 화면 모양은 거의 그대로 두고 비교에 포함한다. */
+const KO_GA = '가나다라마바사아자차카타파하', KO_CH = 'ㄱㄴㄷㄹㅁㅂㅅㅇㅈㅊㅋㅌㅍㅎ';
+const alphaN = (n: number) => { let s = ''; while (n > 0) { n--; s = String.fromCharCode(65 + n % 26) + s; n = Math.floor(n / 26); } return s; };
+const romanN = (n: number) => { let s = ''; for (const [v, r] of [[1000, 'M'], [900, 'CM'], [500, 'D'], [400, 'CD'], [100, 'C'], [90, 'XC'], [50, 'L'], [40, 'XL'], [10, 'X'], [9, 'IX'], [5, 'V'], [4, 'IV'], [1, 'I']] as [number, string][]) while (n >= v) { s += r; n -= v; } return s; };
+const unesc = (s: string) => s.replace(/\\([0-9a-fA-F]{1,6})\s?|\\(.)/g, (_x, h: string, ch: string) => h ? String.fromCodePoint(parseInt(h, 16)) : ch);
+/** 번호 모양 → 글자. 모르는 모양(@counter-style 등)은 null */
+function fmtCounter(n: number, style: string): string | null {
+  switch (style) {
+    case 'decimal': return String(n);
+    case 'decimal-leading-zero': return String(n).padStart(2, '0');
+    case 'lower-alpha': case 'lower-latin': return alphaN(n).toLowerCase();
+    case 'upper-alpha': case 'upper-latin': return alphaN(n);
+    case 'lower-roman': return romanN(n).toLowerCase();
+    case 'upper-roman': return romanN(n);
+    case 'hangul': case 'korean-hangul-formal': return style === 'hangul' ? KO_GA[(n - 1) % 14] : null;
+    case 'hangul-consonant': return KO_CH[(n - 1) % 14];
+    case 'disc': return '•'; case 'circle': return '◦'; case 'square': return '▪';
+    case 'none': return '';
+    default: return null;
+  }
+}
+type Counters = Map<string, { scope: Element | null; v: number }[]>;
+/** CSS content 값을 글자로: 문자열, counter(), counters()만 해석. attr()·이미지 등이 섞이면 null */
+function cssContent(c: string, ctr?: Counters): string | null {
+  if (!c || c === 'none' || c === 'normal') return null;
+  let out = '', rest = c.trim();
+  while (rest) {
+    let m = rest.match(/^("((?:[^"\\]|\\.)*)"|'((?:[^'\\]|\\.)*)')\s*/);
+    if (m) { out += unesc(m[2] ?? m[3] ?? ''); rest = rest.slice(m[0].length); continue; }
+    m = rest.match(/^counter\(\s*([-\w]+)\s*(?:,\s*([-\w]+)\s*)?\)\s*/);
+    if (m && ctr) {
+      const st = ctr.get(m[1]), t = fmtCounter(st?.length ? st[st.length - 1].v : 0, m[2] || 'decimal');
+      if (t == null) return null;
+      out += t; rest = rest.slice(m[0].length); continue;
+    }
+    m = rest.match(/^counters\(\s*([-\w]+)\s*,\s*"((?:[^"\\]|\\.)*)"\s*(?:,\s*([-\w]+)\s*)?\)\s*/);
+    if (m && ctr) {
+      const parts = (ctr.get(m[1]) ?? [{ scope: null, v: 0 }]).map(x => fmtCounter(x.v, m![3] || 'decimal'));
+      if (parts.some(x => x == null)) return null;
+      out += parts.join(unesc(m[2])); rest = rest.slice(m[0].length); continue;
+    }
+    return null;
+  }
+  return out;
+}
+const cssStr = (c: string) => cssContent(c);
+/** "c 1 d" 같은 counter-* 값 → [이름, 값][] */
+function counterList(v: string, def: number): [string, number][] {
+  if (!v || v === 'none') return [];
+  const out: [string, number][] = [], tk = v.trim().split(/\s+/);
+  for (let i = 0; i < tk.length; i++) {
+    if (/^-?\d+$/.test(tk[i])) continue;
+    const nx = tk[i + 1];
+    out.push([tk[i], nx != null && /^-?\d+$/.test(nx) ? +nx : def]);
+  }
+  return out;
+}
+function applyCounters(ctr: Counters, cs: CSSStyleDeclaration, scope: Element | null) {
+  for (const [n, v] of counterList(cs.counterReset, 0)) { if (n === 'list-item') continue; const st = ctr.get(n) ?? []; st.push({ scope, v }); ctr.set(n, st); }
+  const top = (n: string) => { let st = ctr.get(n); if (!st?.length) { st = [{ scope: null, v: 0 }]; ctr.set(n, st); } return st[st.length - 1]; };
+  for (const [n, v] of counterList(cs.counterSet, 0)) if (n !== 'list-item') top(n).v = v;
+  for (const [n, v] of counterList(cs.counterIncrement, 1)) if (n !== 'list-item') top(n).v += v;
+}
+function listOrdinal(li: Element) {
+  const par = li.parentElement, ol = par?.tagName === 'OL', rev = ol && par!.hasAttribute('reversed');
+  const items = par ? [...par.children].filter(c => c.tagName === 'LI') : [li];
+  const step = rev ? -1 : 1, start = ol && par!.hasAttribute('start') ? parseInt(par!.getAttribute('start')!) : rev ? items.length : 1;
+  let cur = start - step;
+  for (const it of items) { const v = it.getAttribute('value'); cur = v != null && !isNaN(parseInt(v)) ? parseInt(v) : cur + step; if (it === li) return cur; }
+  return start;
+}
+function markerText(li: Element, type: string) {
+  const s = cssStr(type); if (s != null) return s; // list-style-type: "※ "
+  const t = fmtCounter(listOrdinal(li), type);
+  return t == null || t === '' ? null : /^(disc|circle|square)$/.test(type) ? t : t + '.';
+}
+function pseudoSpan(doc: Document, text: string, pcs: CSSStyleDeclaration) {
+  const sp = doc.createElement('span');
+  sp.className = '__tv-pseudo'; sp.textContent = text;
+  sp.style.cssText = `font-weight:${pcs.fontWeight};color:${pcs.color};text-decoration:${pcs.textDecoration};font-style:${pcs.fontStyle}` + (/^(block|flex|grid|list-item|table)/.test(pcs.display) ? ';display:block' : '');
+  return sp;
+}
+/** 반환: [포함한 개수, 해석 못 한 개수] */
+function materializePseudo(root: HTMLElement, win: Window): [number, number] {
+  const doc = root.ownerDocument, ctr: Counters = new Map();
+  let added = 0, skipped = 0;
+  // 카운터는 문서 처음부터 세어야 맞으므로 전체를 훑고, 글자는 비교 범위 안에만 넣는다
+  for (const el of doc.body.querySelectorAll<HTMLElement>('*')) {
+    if (el.closest('script,style,template,noscript,head') || !el.getClientRects().length) continue;
+    const cs = win.getComputedStyle(el), inRoot = root.contains(el), adds: [HTMLElement, 'pre' | 'app'][] = [];
+    for (const st of ctr.values()) while (st.length && st[st.length - 1].scope && !st[st.length - 1].scope!.contains(el)) st.pop();
+    applyCounters(ctr, cs, el.parentElement);
+    { // 목록의 기본 카운터 list-item
+      let st = ctr.get('list-item');
+      if (/^(OL|UL|MENU)$/.test(el.tagName)) { if (!st) ctr.set('list-item', st = []); st.push({ scope: el, v: 0 }); }
+      else if (cs.display === 'list-item') { if (!st?.length) ctr.set('list-item', st = [{ scope: null, v: 0 }]); st[st.length - 1].v = listOrdinal(el); }
+    }
+    if (inRoot && cs.display === 'list-item' && cs.listStyleType !== 'none' && !cs.listStyleType.startsWith('disclosure') && cs.listStyleImage === 'none') {
+      const mcs = win.getComputedStyle(el, '::marker'), custom = cssContent(mcs.content, ctr);
+      const t = custom ?? (mcs.content === 'none' ? null : markerText(el, cs.listStyleType));
+      if (t) { adds.push([pseudoSpan(doc, t.trim(), mcs), 'pre']); el.classList.add('__tv-nolst'); } else if (mcs.content !== 'none') skipped++;
+    }
+    for (const [pe, cls, pos] of [['::before', '__tv-nob', 'pre'], ['::after', '__tv-noa', 'app']] as const) {
+      const pcs = win.getComputedStyle(el, pe), c = pcs.content;
+      if (!c || c === 'none' || c === 'normal' || pcs.display === 'none') continue;
+      applyCounters(ctr, pcs, el);
+      if (!inRoot) continue;
+      const t = cssContent(c, ctr);
+      if (t == null) { if (!/^url\(/.test(c)) skipped++; continue; }
+      if (!t.trim()) continue; // 빈 문자열(아이콘·장식용)은 무시
+      adds.push([pseudoSpan(doc, t, pcs), pos]); el.classList.add(cls);
+    }
+    // 앞쪽: 목록 번호 → ::before 순서
+    const pre = adds.filter(a => a[1] === 'pre').map(a => a[0]);
+    if (pre.length) el.prepend(...pre);
+    for (const [sp, pos] of adds) if (pos === 'app') el.append(sp);
+    added += adds.length;
+  }
+  return [added, skipped];
+}
+
 function unpaint(doc: Document) { // 이전 대조 표시를 걷어내 원래 화면 DOM으로 되돌림
-  doc.querySelectorAll('.__tv-mk,.tvruler,.tvbadge').forEach(e => e.remove());
+  doc.querySelectorAll('.__tv-mk,.tvruler,.tvbadge,.__tv-pseudo').forEach(e => e.remove());
+  doc.querySelectorAll('.__tv-nob,.__tv-noa,.__tv-nolst').forEach(e => e.classList.remove('__tv-nob', '__tv-noa', '__tv-nolst'));
   doc.querySelectorAll('.__tv-ok,.__tv-df,.__tv-ig').forEach(e => e.replaceWith(...e.childNodes));
   doc.querySelectorAll('.__tv-root,.__tv-hov,.__tv-cur,.__tv-fl,.__tv-now').forEach(e => e.classList.remove('__tv-root', '__tv-hov', '__tv-cur', '__tv-fl', '__tv-now'));
   doc.body?.normalize();
@@ -205,6 +384,7 @@ function hookFrame(idoc: Document) {
     const sp = closestIn(e.target, '[data-g],[data-n]');
     if (!sp) return;
     if (sp.dataset.g != null) return go(+sp.dataset.g);
+    if (sp.dataset.f != null) return goFmt(+sp.dataset.f);
     const t = R.D.b2a[+sp.dataset.n!];
     if (t >= 0 && R.spA.length) flash(findSpan(R.spA, t).el);
   });
@@ -270,11 +450,29 @@ async function run(): Promise<RunState | null> {
     }
     broot.classList.add('__tv-root');
   }
-  const A = collect(paneA, window, false), B = collect(broot, iwin, input('oHid').checked);
-  const SA: Side = { ...A, ...normalize(A.raw, o, A.brk) }, SB: Side = { ...B, ...normalize(B.raw, o, B.brk) };
+  const [pseudoN, pseudoSkip] = materializePseudo(broot, iwin);
+  const B = collect(broot, iwin, input('oHid').checked), SB: Side = { ...B, ...normalize(B.raw, o, B.brk) };
+  let A = collect(paneA, window, false), SA: Side = { ...A, ...normalize(A.raw, o, A.brk) };
   setLive('', '', `비교 중… (Word ${SA.cp.length.toLocaleString()}자 · 화면 ${SB.cp.length.toLocaleString()}자)`, '');
-  const D = await computeDiff(SA, SB); // Web Worker — 긴 문서에서도 화면이 멈추지 않음
+  let D = await computeDiff(SA, SB); // Web Worker — 긴 문서에서도 화면이 멈추지 않음
   if (seq !== runSeq) return null;
+  // Word 자동번호 뒤는 탭(칸 맞춤)이라 띄어쓰기 유무가 정해져 있지 않다 → 화면이 번호 뒤를 띄어 썼으면 Word 쪽도 띄어쓰기로 보고 다시 대조
+  const gapAt = new Map<number, Text>(); // 번호 바로 뒤 글자의 cp 번호 → 탭 자리 글자 노드
+  for (const sg of SA.segs) if (sg.node.parentElement?.classList.contains('autogap')) {
+    let lo = 0, hi = SA.cp.length;
+    while (lo < hi) { const m = (lo + hi) >> 1; if (SA.ri[m] > sg.start) hi = m; else lo = m + 1; }
+    gapAt.set(lo, sg.node);
+  }
+  let gapFix = 0;
+  for (const g of D.groups) {
+    const nd = g.a0 === g.a1 && g.b1 > g.b0 ? gapAt.get(g.a0) : undefined;
+    if (nd && SB.cp.slice(g.b0, g.b1).every(c => c === ' ')) { nd.nodeValue = ' '; gapFix++; }
+  }
+  if (gapFix) {
+    A = collect(paneA, window, false); SA = { ...A, ...normalize(A.raw, o, A.brk) };
+    D = await computeDiff(SA, SB);
+    if (seq !== runSeq) return null;
+  }
 
   const txt = (S: Side, s: number, e: number) => s === e ? '' : squash(S.raw.slice(S.ri[s], S.ri[e - 1] + S.rl[e - 1]));
   const ctx = (S: Side, s: number, e: number) => {
@@ -282,7 +480,11 @@ async function run(): Promise<RunState | null> {
     return esc(squash(S.raw.slice(Math.max(0, rs - 14), rs))) + (s < e ? '<mark>' + esc(squash(S.raw.slice(rs, re))) + '</mark>' : '<mark>∅</mark>') + esc(squash(S.raw.slice(re, re + 14)));
   };
   D.groups.forEach(g => { g.textA = txt(SA, g.a0, g.a1); g.textB = txt(SB, g.b0, g.b1); g.type = g.a1 > g.a0 && g.b1 > g.b0 ? 'chg' : g.a1 > g.a0 ? 'miss' : 'add'; });
-  const pA = paint(SA, D.ga, D.groups, 'A', paneA, document), pB = paint(SB, D.gb, D.groups, 'B', broot, idoc);
+  const fmtOn = input('oFmt').checked && !!src.word; // 붙여넣은 텍스트에는 서식 정보가 없음
+  const fg = fmtOn ? fmtGroups(SA, SB, D) : [];
+  const pA = paint(SA, D.ga, D.groups, 'A', paneA, document, fg.flatMap(g => [g.a0, g.a1])),
+    pB = paint(SB, D.gb, D.groups, 'B', broot, idoc, fg.flatMap(g => [g.b0, g.b1]));
+  markFmt(pA.spans, fg, 'a'); markFmt(pB.spans, fg, 'b');
   if (sel) broot.scrollIntoView({ block: 'start' });
 
   // 요약 (최종 판정은 재생이 끝난 뒤 finish()에서)
@@ -302,7 +504,24 @@ async function run(): Promise<RunState | null> {
     frag.append(it); items.push(it);
   });
   list.append(frag);
-  R = { A: SA, B: SB, D, spA: pA.spans, spB: pB.spans, mkA: pA.marks, mkB: pB.marks, items, idoc };
+
+  // 서식 불일치 목록
+  const fl = $('fmtList'), fItems: HTMLElement[] = [], ffrag = document.createDocumentFragment();
+  fl.textContent = '';
+  const fctx = (S: Side, s: number, e: number) => esc(squash(S.raw.slice(Math.max(0, S.ri[s] - 10), S.ri[s]))) + '<mark>' + esc(txt(S, s, e)) + '</mark>' + esc(squash(S.raw.slice(S.ri[e - 1] + S.rl[e - 1], S.ri[e - 1] + S.rl[e - 1] + 10)));
+  fg.forEach((g, fi) => {
+    const it = document.createElement('div');
+    it.className = 'it';
+    it.innerHTML = `<div class="hd">#${fi + 1} <span class="bd chg">${esc(fmtLabel(g))}</span></div><div class="row"><em>Word</em>${fctx(SA, g.a0, g.a1)}</div><div class="row"><em>화면</em>${fctx(SB, g.b0, g.b1)}</div>`;
+    it.onclick = () => goFmt(fi);
+    ffrag.append(it); fItems.push(it);
+  });
+  fl.append(ffrag);
+  if (!fg.length) fl.innerHTML = `<div class="none">${fmtOn ? '서식 차이 없음' : !src.word ? 'Word 원문을 텍스트로 붙여넣어 서식을 비교할 수 없어요 (.docx 파일로 넣어 주세요)' : '서식 비교가 꺼져 있어요'}<br><span style="font-weight:400;color:var(--sub)">굵게 · 밑줄 · 글자색(색 글자 / 연한 회색)을 비교합니다.</span></div>`;
+  $('fmtCnt').textContent = fg.length ? String(fg.length) : '';
+  $('sFmt').textContent = fg.length.toLocaleString();
+  $('sFmt').parentElement!.classList.toggle('on', fg.length > 0);
+  R = { A: SA, B: SB, D, spA: pA.spans, spB: pB.spans, mkA: pA.marks, mkB: pB.marks, items, idoc, fg, fItems };
   curG = -1;
 
   // 경고
@@ -316,6 +535,8 @@ async function run(): Promise<RunState | null> {
     if (inf.footnotes) W.push(`각주 ${inf.footnotes}개는 비교 대상에 포함되지 않습니다.`);
     W.push('머리글·바닥글은 비교하지 않습니다. 변경 내용 추적으로 삭제된 글자는 제외하고 삽입된 글자는 포함합니다.');
   }
+  if (pseudoN) W.push(`화면의 목록 번호·CSS로 붙인 글자 ${pseudoN}개(예: <ol>의 "1.", ::before의 "※")를 글자로 포함해 비교했습니다.`);
+  if (pseudoSkip) W.push(`화면의 CSS 글자 ${pseudoSkip}개는 글자를 확정할 수 없어(사용자 정의 번호 모양 등) 비교에서 빠졌습니다. 번호가 다르게 보이면 직접 확인해 주세요.`);
   if (ig) W.push(`"무시할 문자" 규칙으로 ${ig}자를 비교에서 제외했습니다(회색 표시).`);
   warn.innerHTML = W.map(w => '<div>• ' + esc(w) + '</div>').join('');
   $('warnCnt').textContent = W.length ? String(W.length) : '';
@@ -637,8 +858,9 @@ function finish() {
   const ok = D.selfCheck && !p.inconsistent && p.eq === D.eq && p.df === D.groups.length && p.ia === R!.spA.length && p.ib === R!.spB.length;
   const pass = ok && D.identical, v = $('verdict'), cntT = (t: GroupType) => D.groups.filter(g => g.type === t).length;
   const badU = p.units.filter(u => u.c && u.c.gs.length).length;
-  v.className = pass ? 'pass' : 'fail';
-  v.textContent = !ok ? '내부 검증 실패' : pass ? '✓ 모두 일치' : `불일치 ${D.groups.length}건`;
+  const nf = R!.fg.length;
+  v.className = pass && !nf ? 'pass' : 'fail';
+  v.textContent = !ok ? '내부 검증 실패' : pass ? (nf ? `글자 일치 · 서식 ${nf}건` : '✓ 모두 일치') : `불일치 ${D.groups.length}건`;
   setCheck(ok);
   ($('prog').firstChild as HTMLElement).style.width = '100%';
   $('lineNo').textContent = `문장 ${p.units.length.toLocaleString()}개 완료`;
@@ -651,8 +873,9 @@ function finish() {
   for (const it of R!.items) it.classList.remove('hidden');
   $('listCnt').textContent = D.groups.length ? String(D.groups.length) : '';
   if (!D.groups.length) $('list').innerHTML = '<div class="none">불일치 없음<br><span style="font-weight:400;color:var(--sub)">비교 대상 ' + A.cp.length.toLocaleString() + '자가 모두 일치합니다.</span></div>';
-  setLive('', '', pass ? `대조 완료 · 문장 ${p.units.length}개 모두 일치` : ok ? `대조 완료 · 문장 ${badU}개에서 불일치` : '내부 검증 실패 — 결과를 신뢰하지 마세요', pass ? 'ok' : 'bad');
-  if (ok && !pass) $('lvHint').textContent = `누락 ${cntT('miss')} · 추가 ${cntT('add')} · 변경 ${cntT('chg')} — ‹ › 로 하나씩 볼 수 있어요.`;
+  setLive('', '', pass ? (nf ? `대조 완료 · 글자는 모두 일치, 서식 차이 ${nf}건` : `대조 완료 · 문장 ${p.units.length}개 모두 일치`) : ok ? `대조 완료 · 문장 ${badU}개에서 불일치` : '내부 검증 실패 — 결과를 신뢰하지 마세요', pass && !nf ? 'ok' : 'bad');
+  if (ok && !pass) $('lvHint').textContent = `누락 ${cntT('miss')} · 추가 ${cntT('add')} · 변경 ${cntT('chg')}${nf ? ` · 서식 ${nf}` : ''} — ‹ › 로 하나씩 볼 수 있어요.`;
+  else if (ok && nf) $('lvHint').textContent = '"서식" 탭에서 굵게·밑줄·글자색 차이를 확인하세요.';
 }
 
 function flash(el: HTMLElement) { el.scrollIntoView({ block: 'center' }); el.classList.add('__tv-fl'); setTimeout(() => el.classList.remove('__tv-fl'), 1300); }
@@ -947,6 +1170,7 @@ export function mountVerifier(): () => void {
     const sp = closestIn(e.target, '[data-g],[data-n]');
     if (!sp) return;
     if (sp.dataset.g != null) return go(+sp.dataset.g);
+    if (sp.dataset.f != null) return goFmt(+sp.dataset.f);
     const t = R.D.a2b[+sp.dataset.n!];
     if (t >= 0 && R.spB.length) flash(findSpan(R.spB, t).el);
   }, { signal });
@@ -960,6 +1184,7 @@ export function mountVerifier(): () => void {
     tabs.forEach(x => x.classList.toggle('on', x === t));
     $('logWrap').classList.toggle('hidden', t.dataset.t !== 'log');
     $('list').classList.toggle('hidden', t.dataset.t !== 'list');
+    $('fmtList').classList.toggle('hidden', t.dataset.t !== 'fmt');
   };
   btn('btnRun').onclick = () => { run(); };
   btn('btnPrev').onclick = () => go(curG - 1);
