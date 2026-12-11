@@ -1,0 +1,802 @@
+/* 검증기 화면 동작. 대조 결과는 수천 개의 span·기록을 직접 칠하고 지우므로 React 상태 대신 DOM을 직접 다룬다. */
+import { parseDocx, type DocxInfo } from './docx';
+import { collect, normalize, isWs, type Side, type NormOpts } from './text';
+import { computeDiff } from './diffClient';
+import type { DiffResult, Group, GroupType } from './diff';
+import { TV_STYLE_TAG } from './frameStyles';
+
+/* ───────────── 타입 ───────────── */
+interface Span { s: number; e: number; el: HTMLElement }
+interface Painted { spans: Span[]; marks: Map<number, HTMLElement[]> }
+interface RunState {
+  A: Side; B: Side; D: DiffResult; spA: Span[]; spB: Span[];
+  mkA: Map<number, HTMLElement[]>; mkB: Map<number, HTMLElement[]>; items: HTMLElement[]; idoc: Document;
+}
+interface Ev { a: number; b: number; g: number }
+interface UnitCheck { gs: Group[]; same: boolean; na: number; nb: number; a: string; b: string }
+interface Unit { k0: number; k1: number; a0: number; a1: number; b0: number; b1: number; elsA?: HTMLElement[]; elsB?: HTMLElement[]; c?: UnitCheck }
+interface Badge { target: HTMLElement; slot: number; el: HTMLElement }
+interface BadgeJob { n: number; ok: boolean; elsA: HTMLElement[]; elsB: HTMLElement[] }
+interface Play {
+  ev: Ev[]; units: Unit[]; ui: number; k: number; ia: number; ib: number; pa: number; pb: number; eq: number; df: number;
+  now: HTMLElement[]; badges: Badge[]; slots: Record<string, number>; inconsistent: boolean; playing: boolean; done: boolean;
+  timer: number; rulerB: HTMLElement[] | null;
+}
+
+const NM: Record<GroupType, string> = { miss: '누락', add: '추가', chg: '변경' };
+
+/* ───────────── DOM 도우미 ───────────── */
+const $ = <T extends HTMLElement = HTMLElement>(id: string) => document.getElementById(id) as T;
+const input = (id: string) => $<HTMLInputElement>(id);
+const area = (id: string) => $<HTMLTextAreaElement>(id);
+const btn = (id: string) => $<HTMLButtonElement>(id);
+const esc = (s: string) => s.replace(/[&<>]/g, c => ({ '&': '&amp;', '<': '&lt;', '>': '&gt;' }[c]!));
+const squash = (s: string) => s.replace(/\s+/g, ' ');
+const closestIn = (t: EventTarget | null, sel: string) => (t as Element | null)?.closest?.(sel) as HTMLElement | null ?? null;
+const visible = (e: Element) => e.getClientRects().length > 0;
+
+function setStat(id: string, msg: string, cls = '') { const e = $(id); e.textContent = msg; e.className = 'stat ' + cls; }
+
+/* ───────────── 상태 ───────────── */
+const src: { word: HTMLElement | null; wordInfo: DocxInfo | null } = { word: null, wordInfo: null };
+let R: RunState | null = null;
+let P: Play | null = null;
+let curG = -1;
+let forceReload = false;
+let runSeq = 0;
+const frame = { src: '', js: false, loaded: new WeakSet<Document>() };
+let picker: { doc: Document; over: (e: Event) => void; click: (e: Event) => void } | null = null;
+
+/* ───────────── 칠하기 ───────────── */
+function findSpan(spans: Span[], c: number) {
+  let lo = 0, hi = spans.length - 1;
+  while (lo < hi) { const m = (lo + hi + 1) >> 1; if (spans[m].s <= c) lo = m; else hi = m - 1; }
+  return spans[lo];
+}
+
+function paint(S: Side, grp: Int32Array, groups: Group[], side: 'A' | 'B', root: HTMLElement, doc: Document): Painted {
+  const { raw, segs, cp, ri, rl } = S, n = cp.length;
+  const mark = new Int32Array(raw.length), rawCp = new Int32Array(raw.length).fill(-1), cut = new Uint8Array(raw.length + 1);
+  for (let k = 0; k < n; k++) { const v = grp[k] >= 0 ? 3 + grp[k] : 1; for (let q = 0; q < rl[k]; q++) mark[ri[k] + q] = v; rawCp[ri[k]] = k; }
+  for (const [at, len] of S.ign) for (let q = 0; q < len; q++) mark[at + q] = 2;
+  const empties: [number, number][] = [];
+  groups.forEach((g, gi) => {
+    const s = side === 'A' ? g.a0 : g.b0, e = side === 'A' ? g.a1 : g.b1;
+    if (s === e) { empties.push([gi, s]); if (s < n) cut[ri[s]] = 1; }
+  });
+  for (const t of S.tok) if (t < n) cut[ri[t]] = 1; // 단어 단위로 쪼개 실시간 표시
+  const spans: Span[] = [], marks = new Map<number, HTMLElement[]>();
+  for (const seg of segs) {
+    const t = seg.node.nodeValue ?? '', frag = doc.createDocumentFragment();
+    let i = 0;
+    while (i < seg.len) {
+      const m = mark[seg.start + i];
+      let j = i + 1;
+      while (j < seg.len && mark[seg.start + j] === m && !cut[seg.start + j]) j++;
+      const txt = t.slice(i, j);
+      if (m === 0) frag.append(doc.createTextNode(txt));
+      else {
+        const sp = doc.createElement('span');
+        sp.className = m === 1 ? '__tv-ok __tv-p' : m === 2 ? '__tv-ig' : '__tv-df __tv-p';
+        sp.textContent = txt;
+        if (m !== 2) {
+          let f = -1, l = -1;
+          for (let q = i; q < j; q++) { const c = rawCp[seg.start + q]; if (c >= 0) { if (f < 0) f = c; l = c; } }
+          sp.dataset.n = String(f);
+          spans.push({ s: f, e: l + 1, el: sp });
+          if (m >= 3) sp.dataset.g = String(m - 3);
+        }
+        frag.append(sp);
+      }
+      i = j;
+    }
+    seg.node.replaceWith(frag);
+  }
+  for (const [gi, c] of empties) {
+    const g = groups[gi], mk = doc.createElement('span');
+    mk.className = '__tv-mk __tv-p'; mk.dataset.g = String(gi);
+    mk.textContent = side === 'B' ? '⚠ 누락: ' + g.textA : '⚠ 화면에만 있음: ' + g.textB;
+    mk.title = side === 'B' ? 'Word 원문에는 있으나 화면에 없는 내용:\n' + g.textA : '화면에는 있으나 Word 원문에 없는 내용:\n' + g.textB;
+    if (c > 0 && spans.length) findSpan(spans, c - 1).el.after(mk); else if (spans.length) spans[0].el.before(mk); else root.prepend(mk);
+    const arr = marks.get(gi);
+    if (arr) arr.push(mk); else marks.set(gi, [mk]);
+  }
+  return { spans, marks };
+}
+
+/* ───────────── 입력 ───────────── */
+async function loadDocx(buf: ArrayBuffer, name?: string) {
+  try {
+    const { root, info } = await parseDocx(buf);
+    src.word = root; src.wordInfo = info; area('textW').value = '';
+    setStat('statW', `✓ ${name || 'docx'} — 문단 ${info.paras}개, 표 ${info.tables}개 추출`, 'good');
+  } catch (e) {
+    src.word = null; src.wordInfo = null;
+    setStat('statW', '✗ ' + (e as Error).message, 'err');
+  }
+}
+
+function bindDrop(dropId: string, fileId: string, onFile: (f: File) => void) {
+  const d = $(dropId), f = input(fileId);
+  d.onclick = () => f.click();
+  f.onchange = () => { if (f.files?.[0]) onFile(f.files[0]); f.value = ''; };
+  d.ondragover = e => { e.preventDefault(); d.classList.add('on'); };
+  d.ondragleave = () => d.classList.remove('on');
+  d.ondrop = e => { e.preventDefault(); d.classList.remove('on'); const file = e.dataTransfer?.files[0]; if (file) onFile(file); };
+}
+
+function buildWord(container: HTMLElement) {
+  container.textContent = '';
+  if (src.word) {
+    container.append(src.word.cloneNode(true));
+    if (!input('oNum').checked) container.querySelectorAll('.autonum').forEach(e => e.remove());
+    return true;
+  }
+  const t = area('textW').value;
+  if (!t.trim()) return false;
+  const d = document.createElement('div'); d.className = 'wdoc'; d.dataset.pw = '794';
+  const pg = document.createElement('div'); pg.className = 'wpage'; pg.style.cssText = 'width:794px;min-height:1123px;padding:96px';
+  const b = document.createElement('div'); b.className = 'wbody';
+  for (const line of t.split(/\r?\n/)) { const p = document.createElement('p'); p.textContent = line; b.append(p); }
+  pg.append(b); d.append(pg); container.append(d);
+  return true;
+}
+
+function wrapHtml(h: string) {
+  if (/<html[\s>]/i.test(h)) return /<\/head>/i.test(h) ? h.replace(/<\/head>/i, TV_STYLE_TAG + '</head>') : TV_STYLE_TAG + h;
+  return '<!doctype html><html><head><meta charset="utf-8"><style>body{font:14px/1.6 -apple-system,"Apple SD Gothic Neo","Malgun Gothic",sans-serif;padding:16px;color:#222}table{border-collapse:collapse;width:100%}td,th{border:1px solid #ddd;padding:6px 8px}</style>' + TV_STYLE_TAG + '</head><body>' + h + '</body></html>';
+}
+
+function unpaint(doc: Document) { // 이전 대조 표시를 걷어내 원래 화면 DOM으로 되돌림
+  doc.querySelectorAll('.__tv-mk,.tvruler,.tvbadge').forEach(e => e.remove());
+  doc.querySelectorAll('.__tv-ok,.__tv-df,.__tv-ig').forEach(e => e.replaceWith(...e.childNodes));
+  doc.querySelectorAll('.__tv-root,.__tv-hov,.__tv-cur,.__tv-fl,.__tv-now').forEach(e => e.classList.remove('__tv-root', '__tv-hov', '__tv-cur', '__tv-fl', '__tv-now'));
+  doc.body?.normalize();
+}
+
+function settle(doc: Document, quiet = 700, max = 6000) { // 스크립트가 화면을 다 그릴 때까지 대기
+  return new Promise<void>(res => {
+    let t = window.setTimeout(done, quiet);
+    const hard = window.setTimeout(done, max);
+    const mo = new MutationObserver(() => { clearTimeout(t); t = window.setTimeout(done, quiet); });
+    try { mo.observe(doc.documentElement, { subtree: true, childList: true, characterData: true }); } catch { /* 문서가 이미 사라짐 */ }
+    function done() { mo.disconnect(); clearTimeout(t); clearTimeout(hard); res(); }
+  });
+}
+
+function stopPlayback() { if (P) { clearTimeout(P.timer); P.playing = false; } }
+
+/* iframe 문서마다 한 번만 거는 이벤트 */
+function hookFrame(idoc: Document) {
+  idoc.addEventListener('click', e => { if (closestIn(e.target, 'a,button,input,select,label,form')) e.preventDefault(); }, true); // 링크·폼으로 화면이 다른 페이지로 넘어가지 않도록
+  idoc.addEventListener('submit', e => e.preventDefault(), true);
+  idoc.addEventListener('scroll', () => requestAnimationFrame(placeRulerB), true);
+  idoc.defaultView?.addEventListener('resize', () => requestAnimationFrame(placeRulerB));
+  idoc.addEventListener('click', e => { // 화면 글자를 누르면 Word 쪽 같은 위치로
+    if (!R || R.idoc !== idoc || picker) return;
+    const sp = closestIn(e.target, '[data-g],[data-n]');
+    if (!sp) return;
+    if (sp.dataset.g != null) return go(+sp.dataset.g);
+    const t = R.D.b2a[+sp.dataset.n!];
+    if (t >= 0 && R.spA.length) flash(findSpan(R.spA, t).el);
+  });
+}
+
+/* ───────────── 실행 ───────────── */
+async function run(): Promise<RunState | null> {
+  const seq = ++runSeq;
+  stopPick();
+  stopPlayback();
+  const warn = $('warn');
+  warn.textContent = '';
+  const html = area('textH').value;
+  const paneA = $('paneA');
+  if (!buildWord(paneA)) { setStat('statW', '✗ Word 원문을 넣어 주세요.', 'err'); return null; }
+  if (!html.trim()) { setStat('statH', '✗ HTML을 넣어 주세요.', 'err'); return null; }
+  R = null;
+  $('summary').classList.remove('hidden');
+  $('result').classList.remove('hidden');
+  fitWord();
+  const fr = $<HTMLIFrameElement>('paneB'), js = input('oJs').checked;
+  let idoc = fr.contentDocument;
+  const reuse = !forceReload && frame.src === html && frame.js === js && !!idoc?.body && frame.loaded.has(idoc);
+  forceReload = false;
+  if (reuse && idoc) unpaint(idoc); // 화면은 그대로 두고 (팝업을 열어둔 상태 등 유지) 다시 대조
+  else {
+    P = null;
+    fr.setAttribute('sandbox', js ? 'allow-same-origin allow-scripts allow-forms allow-modals allow-popups' : 'allow-same-origin');
+    setLive('', '', js ? '화면 불러오는 중… (스크립트 실행 대기)' : '화면 불러오는 중…', '');
+    await new Promise(res => { fr.onload = res; fr.srcdoc = wrapHtml(html); });
+    idoc = fr.contentDocument;
+    if (!idoc || seq !== runSeq) return null;
+    frame.src = html; frame.js = js;
+    if (js) await settle(idoc);
+    if (seq !== runSeq) return null;
+    frame.loaded.add(idoc);
+    if (!idoc.getElementById('tvcss')) idoc.head.insertAdjacentHTML('beforeend', TV_STYLE_TAG);
+    hookFrame(idoc);
+  }
+  const iwin = fr.contentWindow!;
+  const o: NormOpts = { ignoreWs: input('oWs').checked, unify: input('oUni').checked, ign: new Set([...input('oIgn').value].filter(c => !isWs(c.codePointAt(0)!))) };
+  const sel = input('oSel').value.trim();
+  let broot: HTMLElement | null = idoc.body;
+  if (sel) {
+    try { broot = idoc.querySelector<HTMLElement>(sel); } catch { broot = null; }
+    if (!broot) {
+      warn.innerHTML = '<div>• 비교 범위 선택자 "' + esc(sel) + '"에 해당하는 요소가 화면에 없습니다. 선택자를 고치거나 비워 주세요.</div>';
+      $('summary').classList.add('hidden'); $('result').classList.add('hidden');
+      return null;
+    }
+    broot.classList.add('__tv-root');
+  }
+  const A = collect(paneA, window, false), B = collect(broot, iwin, input('oHid').checked);
+  const SA: Side = { ...A, ...normalize(A.raw, o) }, SB: Side = { ...B, ...normalize(B.raw, o) };
+  setLive('', '', `비교 중… (Word ${SA.cp.length.toLocaleString()}자 · 화면 ${SB.cp.length.toLocaleString()}자)`, '');
+  const D = await computeDiff(SA, SB); // Web Worker — 긴 문서에서도 화면이 멈추지 않음
+  if (seq !== runSeq) return null;
+
+  const txt = (S: Side, s: number, e: number) => s === e ? '' : squash(S.raw.slice(S.ri[s], S.ri[e - 1] + S.rl[e - 1]));
+  const ctx = (S: Side, s: number, e: number) => {
+    const rs = s < e ? S.ri[s] : (s > 0 ? S.ri[s - 1] + S.rl[s - 1] : 0), re = s < e ? S.ri[e - 1] + S.rl[e - 1] : rs;
+    return esc(squash(S.raw.slice(Math.max(0, rs - 14), rs))) + (s < e ? '<mark>' + esc(squash(S.raw.slice(rs, re))) + '</mark>' : '<mark>∅</mark>') + esc(squash(S.raw.slice(re, re + 14)));
+  };
+  D.groups.forEach(g => { g.textA = txt(SA, g.a0, g.a1); g.textB = txt(SB, g.b0, g.b1); g.type = g.a1 > g.a0 && g.b1 > g.b0 ? 'chg' : g.a1 > g.a0 ? 'miss' : 'add'; });
+  const pA = paint(SA, D.ga, D.groups, 'A', paneA, document), pB = paint(SB, D.gb, D.groups, 'B', broot, idoc);
+  if (sel) broot.scrollIntoView({ block: 'start' });
+
+  // 요약 (최종 판정은 재생이 끝난 뒤 finish()에서)
+  $('sA').textContent = SA.cp.length.toLocaleString();
+  $('sB').textContent = SB.cp.length.toLocaleString();
+  setCheck(D.selfCheck);
+
+  // 불일치 목록 (발견되는 순간 하나씩 나타남)
+  const list = $('list');
+  list.textContent = ''; $('listCnt').textContent = '';
+  const frag = document.createDocumentFragment(), items: HTMLElement[] = [];
+  D.groups.forEach((g, gi) => {
+    const it = document.createElement('div');
+    it.className = 'it hidden'; it.dataset.g = String(gi);
+    it.innerHTML = `<div class="hd">#${gi + 1} <span class="bd ${g.type}">${NM[g.type!]}</span></div><div class="row"><em>Word</em>${ctx(SA, g.a0, g.a1)}</div><div class="row"><em>화면</em>${ctx(SB, g.b0, g.b1)}</div>`;
+    it.onclick = () => go(gi);
+    frag.append(it); items.push(it);
+  });
+  list.append(frag);
+  R = { A: SA, B: SB, D, spA: pA.spans, spB: pB.spans, mkA: pA.marks, mkB: pB.marks, items, idoc };
+  curG = -1;
+
+  // 경고
+  const W: string[] = [], inf = src.wordInfo, ig = SA.ign.length + SB.ign.length;
+  if (!SA.cp.length) W.push('Word 원문에서 비교할 글자를 찾지 못했습니다.');
+  if (!SB.cp.length) W.push('화면(HTML)에서 비교할 글자를 찾지 못했습니다. 숨김 요소 제외 옵션을 확인해 보세요.');
+  if (inf && src.word) {
+    if (inf.autonum && input('oNum').checked) W.push(`자동번호 ${inf.autonum}개(파란 글자)는 docx에 글자로 저장돼 있지 않아 번호 정의로 재현한 값입니다. 번호 부분의 불일치는 Word 화면과 직접 대조해 주세요.`);
+    if (inf.unsupported.size) W.push(`재현하지 못한 번호 서식이 있습니다: ${[...inf.unsupported].join(', ')} — 해당 번호는 숫자로 대체되었습니다.`);
+    if (inf.syms) W.push(`기호 글꼴 문자(삽입 > 기호) ${inf.syms}개는 글자를 확정할 수 없어 � 로 표시했습니다.`);
+    if (inf.footnotes) W.push(`각주 ${inf.footnotes}개는 비교 대상에 포함되지 않습니다.`);
+    W.push('머리글·바닥글은 비교하지 않습니다. 변경 내용 추적으로 삭제된 글자는 제외하고 삽입된 글자는 포함합니다.');
+  }
+  if (ig) W.push(`"무시할 문자" 규칙으로 ${ig}자를 비교에서 제외했습니다(회색 표시).`);
+  warn.innerHTML = W.map(w => '<div>• ' + esc(w) + '</div>').join('');
+
+  paneA.scrollTop = 0;
+  startPlay();
+  return R;
+}
+
+function setCheck(ok: boolean) { const e = $('sChk'); e.textContent = ok ? '통과' : '실패'; e.style.color = ok ? 'var(--ok)' : 'var(--bad)'; }
+
+/* ───────────── 실시간 재생: 문장 단위, 양쪽 동기 스크롤 + ✓/✗ 표시 ───────────── */
+const rp = (S: Side, k: number) => k < S.cp.length ? S.ri[k] : S.raw.length;
+const rawSl = (S: Side, s: number, e: number) => s >= e ? '' : S.raw.slice(rp(S, s), e < S.cp.length ? S.ri[e] : S.raw.length);
+
+function fitWord() {
+  const pa = $('paneA'), d = pa.querySelector<HTMLElement>('.wdoc');
+  if (!d) return;
+  const z = $<HTMLSelectElement>('wzoom').value, w = pa.clientWidth;
+  if (z !== 'fit') d.style.setProperty('zoom', z);
+  else if (w > 100) d.style.setProperty('zoom', Math.min(1, (w - 28) / (+(d.dataset.pw ?? 0) || 794)).toFixed(4));
+}
+
+function buildEvents(A: Side, D: DiffResult): Ev[] { // Word 순서: 일치 구간은 단어 단위, 불일치는 건 단위
+  const ev: Ev[] = [], ts = new Uint8Array(A.cp.length + 1);
+  for (const t of A.tok) ts[t] = 1;
+  let i = 0, j = 0;
+  const eqRun = (end: number) => { while (i < end) { let k = i + 1; while (k < end && !ts[k]) k++; j += k - i; i = k; ev.push({ a: i, b: j, g: -1 }); } };
+  D.groups.forEach((g, gi) => { eqRun(g.a0); i = g.a1; j = g.b1; ev.push({ a: i, b: j, g: gi }); });
+  eqRun(A.cp.length);
+  return ev;
+}
+
+// 문장 경계: Word에서 단락·표 칸이 바뀌는 곳, 또는 . ? ! 뒤에 공백이 오는 곳 (숫자 뒤 '.'은 번호이므로 제외)
+const WS_RE = /\s/;
+function sentenceEnds(A: Side) {
+  const n = A.cp.length, E = new Uint8Array(n + 1), raw = A.raw;
+  E[n] = 1;
+  for (let k = 0; k < n; k++) {
+    const g0 = A.ri[k] + A.rl[k], g1 = k + 1 < n ? A.ri[k + 1] : raw.length;
+    let nl = false, ws = false;
+    for (let q = g0; q < g1; q++) { const ch = raw[q]; if (ch === '\n') { nl = true; break; } if (WS_RE.test(ch)) ws = true; }
+    if (nl) { E[k + 1] = 1; continue; }
+    const c = A.cp[k];
+    if (ws && '.?!。'.includes(c) && !(c === '.' && /\d/.test(A.cp[k - 1] || ''))) E[k + 1] = 1;
+  }
+  return E;
+}
+
+function buildUnits(ev: Ev[], A: Side): Unit[] {
+  const E = sentenceEnds(A), units: Unit[] = [];
+  let cur: Unit | null = null, a0 = 0, b0 = 0;
+  for (let k = 0; k < ev.length; k++) {
+    const e = ev[k];
+    if (!cur) cur = { k0: k, k1: k + 1, a0, b0, a1: a0, b1: b0 };
+    cur.k1 = k + 1; cur.a1 = e.a; cur.b1 = e.b; a0 = e.a; b0 = e.b;
+    if (E[e.a] && e.a > cur.a0) { units.push(cur); cur = null; }
+  }
+  if (cur) units.push(cur);
+  return units;
+}
+
+function clearNow() { if (!P) return; for (const el of P.now) el.classList.remove('__tv-now'); P.now = []; }
+
+function reveal(p: Play, spans: Span[], key: 'ia' | 'ib', pos: number, live: boolean, bag: HTMLElement[]) {
+  while (p[key] < spans.length && spans[p[key]].s < pos) {
+    const el = spans[p[key]++].el;
+    el.classList.remove('__tv-p'); bag.push(el);
+    if (live) { el.classList.add('__tv-now'); p.now.push(el); }
+  }
+}
+
+function applyEv(e: Ev, live: boolean, bagA: HTMLElement[], bagB: HTMLElement[]) {
+  const p = P!, r = R!;
+  if (e.g < 0) p.eq += e.a - p.pa; else p.df++;
+  p.pa = e.a; p.pb = e.b;
+  reveal(p, r.spA, 'ia', e.a, live, bagA);
+  reveal(p, r.spB, 'ib', e.b, live, bagB);
+  if (e.g >= 0) {
+    for (const [marks, bag] of [[r.mkA.get(e.g), bagA], [r.mkB.get(e.g), bagB]] as const) {
+      if (marks) for (const m of marks) { m.classList.remove('__tv-p'); bag.push(m); if (live) { m.classList.add('__tv-now'); p.now.push(m); } }
+    }
+    r.items[e.g]?.classList.remove('hidden');
+    if (live) $('listCnt').textContent = String(p.df);
+  }
+}
+
+function setLive(a: string, b: string, st: string, cls: string) {
+  $('lvA').innerHTML = a; $('lvB').innerHTML = b;
+  const s = $('lvS'); s.textContent = st; s.className = cls || '';
+}
+
+function unitHtml(S: Side, s: number, e: number, ranges: [number, number][]) { // 문장 텍스트, 불일치 부분은 빨간 표시
+  let out = '', pos = s;
+  for (const [r0, r1] of ranges) { out += esc(squash(rawSl(S, pos, r0))) + '<mark>' + (r0 < r1 ? esc(squash(rawSl(S, r0, r1))) : '∅') + '</mark>'; pos = r1; }
+  return (out + esc(squash(rawSl(S, pos, e)))).trim();
+}
+
+// 문장 하나를 실제로 대조: 비교 엔진 결과(불일치 건) + 두 문장 글자열을 직접 비교한 결과가 서로 맞는지까지 확인
+function checkUnit(U: Unit): UnitCheck {
+  const p = P!, r = R!, gs: Group[] = [];
+  for (let k = U.k0; k < U.k1; k++) if (p.ev[k].g >= 0) gs.push(r.D.groups[p.ev[k].g]);
+  const aStr = r.A.cp.slice(U.a0, U.a1).join(''), bStr = r.B.cp.slice(U.b0, U.b1).join(''), same = aStr === bStr;
+  if (same !== (gs.length === 0)) p.inconsistent = true;
+  return {
+    gs, same, na: U.a1 - U.a0, nb: U.b1 - U.b0,
+    a: unitHtml(r.A, U.a0, U.a1, gs.map(g => [g.a0, g.a1])), b: unitHtml(r.B, U.b0, U.b1, gs.map(g => [g.b0, g.b1])),
+  };
+}
+
+/* ✓/✗ 표시 (양쪽 패널의 문장 옆) — 위치를 모두 읽은 뒤 한꺼번에 써서 레이아웃 재계산을 한 번으로 줄인다 */
+function badgeEl(doc: Document, ok: boolean, n: number) {
+  const b = doc.createElement('span');
+  b.className = 'tvbadge ' + (ok ? 'ok' : 'bad'); b.textContent = ok ? '✓' : '✗';
+  b.title = `문장 #${n} ${ok ? '일치' : '불일치'}`; b.dataset.u = String(n - 1);
+  b.onclick = ev => { ev.stopPropagation(); showUnitAt(n - 1); };
+  return b;
+}
+function measureBadge(B: Badge, pa: HTMLElement, pr: DOMRect) {
+  const el = B.target;
+  if (!el.isConnected) return null;
+  const r = el.getClientRects()[0];
+  if (!r) return null;
+  const page = el.closest('.wpage'), gr = page ? page.getBoundingClientRect() : pr;
+  return { top: r.top - pr.top + pa.scrollTop + r.height / 2 - 8, left: gr.left - pr.left + pa.scrollLeft + 4 + B.slot * 17 };
+}
+function writeBadge(B: Badge, pos: { top: number; left: number } | null) {
+  if (!pos) { B.el.style.display = 'none'; return; }
+  B.el.style.display = ''; B.el.style.top = pos.top + 'px'; B.el.style.left = pos.left + 'px';
+}
+function placeBadges() {
+  if (!P || !R || !P.badges.length) return;
+  const pa = $('paneA'), pr = pa.getBoundingClientRect();
+  const pos = P.badges.map(B => measureBadge(B, pa, pr));
+  P.badges.forEach((B, i) => writeBadge(B, pos[i]));
+}
+function addBadges(jobs: BadgeJob[]) {
+  const p = P!, r = R!, pa = $('paneA'), pr = pa.getBoundingClientRect(), st = pa.scrollTop;
+  // 1) 읽기
+  const plans = jobs.map(j => {
+    const tA = j.elsA.find(visible), tB = j.elsB.find(visible);
+    let a: { B: Badge; pos: ReturnType<typeof measureBadge> } | null = null;
+    if (tA) {
+      const rc = tA.getClientRects()[0], key = 'A' + Math.round((rc.top + st) / 6);
+      const slot = p.slots[key] = (p.slots[key] ?? -1) + 1;
+      const B: Badge = { target: tA, slot, el: null as unknown as HTMLElement };
+      a = { B, pos: measureBadge(B, pa, pr) };
+    }
+    return { j, tB, a };
+  });
+  // 2) 쓰기
+  const fragA = document.createDocumentFragment();
+  for (const { j, tB, a } of plans) {
+    if (tB) { const b = badgeEl(r.idoc, j.ok, j.n); b.classList.add('inl'); tB.before(b); }
+    if (a) { a.B.el = badgeEl(document, j.ok, j.n); writeBadge(a.B, a.pos); fragA.append(a.B.el); p.badges.push(a.B); }
+  }
+  pa.append(fragA);
+}
+
+/* 문장별 대조 기록 */
+function logEl(n: number, c: UnitCheck, hideOk: boolean) {
+  const d = document.createElement('div');
+  d.className = 'lg ' + (c.gs.length ? 'bad' : 'ok') + (hideOk && !c.gs.length ? ' hidden' : '');
+  d.dataset.u = String(n - 1);
+  d.innerHTML = `<div class="lh"><b>${c.gs.length ? '✗' : '✓'} 문장 ${n}</b><small>${c.same ? `Word ${c.na}자 = 화면 ${c.nb}자` : `Word ${c.na}자 ≠ 화면 ${c.nb}자 · ${c.gs.map(g => NM[g.type!]).join('·')}`}</small></div>
+    <div class="row"><em>Word</em>${c.a || '<i>(없음)</i>'}</div><div class="row"><em>화면</em>${c.b || '<i>(없음)</i>'}</div>`;
+  d.onclick = () => showUnitAt(n - 1);
+  return d;
+}
+
+function showUnitAt(u: number) { // 기록이나 ✓ 표시를 누르면 그 문장으로 양쪽 이동
+  if (!P) return;
+  if (P.playing) { P.playing = false; clearTimeout(P.timer); updatePlayBtn(); }
+  const U = P.units[u];
+  if (!U?.elsA || !U.elsB || !U.c) return;
+  clearNow();
+  for (const el of [...U.elsA, ...U.elsB]) { el.classList.add('__tv-now'); P.now.push(el); }
+  follow(true);
+  const log = $('log');
+  log.querySelectorAll('.lg.cur').forEach(e => e.classList.remove('cur'));
+  const lg = log.querySelector(`.lg[data-u="${u}"]`);
+  if (lg) { lg.classList.add('cur'); lg.scrollIntoView({ block: 'nearest' }); }
+  setLive(U.c.a, U.c.b, (U.c.gs.length ? '✗' : '✓') + ` 문장 ${u + 1}`, U.c.gs.length ? 'bad' : 'ok');
+}
+
+/* 형광펜 띠 + 동기 스크롤 */
+function ruler(doc: Document, holder: HTMLElement) {
+  let r = holder.querySelector<HTMLElement>(':scope > .tvruler');
+  if (!r) { r = doc.createElement('div'); r.className = 'tvruler'; holder.append(r); }
+  return r;
+}
+function unionRect(els: HTMLElement[]) {
+  let t = Infinity, b = -Infinity;
+  for (const el of els) for (const r of el.getClientRects()) { if (!r.height) continue; t = Math.min(t, r.top); b = Math.max(b, r.bottom); }
+  return t === Infinity ? null : { top: t, bottom: b };
+}
+function follow(smooth: boolean) {
+  if (!P) return;
+  const beh: ScrollBehavior = smooth ? 'smooth' : 'auto';
+  const elsA = P.now.filter(x => x.ownerDocument === document), elsB = P.now.filter(x => x.ownerDocument !== document);
+  const pa = $('paneA'), uA = unionRect(elsA);
+  if (uA) {
+    const pr = pa.getBoundingClientRect(), y = uA.top - pr.top + pa.scrollTop - 3, h = uA.bottom - uA.top + 6, r = ruler(document, pa);
+    r.style.top = y + 'px'; r.style.height = h + 'px'; r.style.width = pa.scrollWidth + 'px'; r.style.display = '';
+    pa.scrollTo({ top: Math.max(0, y - pa.clientHeight * .35), behavior: beh });
+  }
+  const uB = unionRect(elsB);
+  if (uB) {
+    const t = elsB.find(visible);
+    P.rulerB = elsB;
+    if (t) bringTo(t, uB.top, .35, smooth);
+    placeRulerB();
+  }
+}
+// 화면 쪽은 창 전체가 아니라 팝업·안쪽 상자 안에서 스크롤되는 경우가 많아서, 문장을 감싼 스크롤 상자를 모두 찾아 함께 내림
+function scrollChain(el: HTMLElement) {
+  const doc = el.ownerDocument, win = doc.defaultView!, out: Element[] = [];
+  for (let n = el.parentElement; n && n !== doc.documentElement; n = n.parentElement) {
+    const cs = win.getComputedStyle(n);
+    if (/(auto|scroll|overlay)/.test(cs.overflowY) && n.scrollHeight > n.clientHeight + 1) out.push(n);
+  }
+  out.push(doc.scrollingElement || doc.documentElement);
+  return out;
+}
+function bringTo(el: HTMLElement, top: number, frac: number, smooth: boolean) {
+  let point = top;
+  for (const s of scrollChain(el)) {
+    const isRoot = s === s.ownerDocument.scrollingElement, win = s.ownerDocument.defaultView!;
+    const sTop = isRoot ? 0 : s.getBoundingClientRect().top + s.clientTop, sH = isRoot ? win.innerHeight : s.clientHeight;
+    let d = point - (sTop + sH * frac);
+    d = Math.max(-s.scrollTop, Math.min(s.scrollHeight - s.clientHeight - s.scrollTop, d));
+    if (Math.abs(d) > 1) s.scrollBy({ top: d, behavior: smooth ? 'smooth' : 'auto' });
+    point -= d;
+  }
+}
+function placeRulerB() { // 화면 쪽 형광펜 띠는 화면에 고정해 두고, 어느 상자가 스크롤되든 문장 위치를 다시 따라감
+  if (!P || !R || !P.rulerB) return;
+  const u = unionRect(P.rulerB), r = ruler(R.idoc, R.idoc.documentElement);
+  r.style.position = 'fixed'; r.style.transition = 'none';
+  if (!u) { r.style.display = 'none'; return; }
+  r.style.top = (u.top - 3) + 'px'; r.style.height = (u.bottom - u.top + 6) + 'px'; r.style.display = '';
+}
+function hideRulers() {
+  if (P) P.rulerB = null;
+  const all = [...document.querySelectorAll<HTMLElement>('.tvruler'), ...(R ? R.idoc.querySelectorAll<HTMLElement>('.tvruler') : [])];
+  for (const r of all) r.style.display = 'none';
+}
+
+function updateProgress() {
+  const p = P!, n = R!.A.cp.length, pct = n ? Math.floor(p.pa / n * 100) : 100;
+  ($('prog').firstChild as HTMLElement).style.width = pct + '%';
+  const v = $('verdict'); v.className = 'run'; v.textContent = `🔍 대조 중 ${pct}%`;
+  $('sEq').textContent = p.eq.toLocaleString(); $('sDf').textContent = p.df + '건 발견';
+  $('lineNo').textContent = `문장 ${p.ui} / ${p.units.length}`;
+}
+function updatePlayBtn() { btn('btnPlay').textContent = P && P.playing ? '⏸ 일시정지' : '▶ 계속'; }
+
+function startPlay() {
+  const r = R!;
+  if (P) clearTimeout(P.timer);
+  const ev = buildEvents(r.A, r.D);
+  P = { ev, units: buildUnits(ev, r.A), ui: 0, k: 0, ia: 0, ib: 0, pa: 0, pb: 0, eq: 0, df: 0, now: [], badges: [], slots: {}, inconsistent: false, playing: true, done: false, timer: 0, rulerB: null };
+  $('log').textContent = ''; $('logCnt').textContent = '';
+  btn('btnPlay').disabled = btn('btnSkip').disabled = false;
+  btn('btnPrev').disabled = btn('btnNext').disabled = true;
+  $('paneA').scrollTop = 0;
+  r.idoc.defaultView?.scrollTo(0, 0);
+  updatePlayBtn(); updateProgress(); setLive('', '', '준비', '');
+  P.timer = window.setTimeout(tick, 700);
+}
+
+function stepUnit(live: boolean): { U: Unit; job: BadgeJob } {
+  const p = P!, U = p.units[p.ui++], elsA: HTMLElement[] = [], elsB: HTMLElement[] = [];
+  if (live) clearNow();
+  while (p.k < U.k1) applyEv(p.ev[p.k++], live, elsA, elsB);
+  U.elsA = elsA; U.elsB = elsB; U.c = checkUnit(U);
+  return { U, job: { n: p.ui, ok: !U.c.gs.length, elsA, elsB } };
+}
+
+function tick() { // 한 번에 한 문장
+  const p = P;
+  if (!p || !p.playing || p.done) return;
+  if (p.ui >= p.units.length) return finish();
+  const { U, job } = stepUnit(true), c = U.c!, base = +$<HTMLSelectElement>('speed').value, bad = c.gs.length;
+  addBadges([job]);
+  const log = $('log'), d = logEl(job.n, c, input('logBad').checked);
+  log.append(d);
+  if (!log.matches(':hover')) d.scrollIntoView({ block: 'nearest' });
+  $('logCnt').textContent = String(p.ui);
+  setLive(c.a, c.b, bad ? `✗ 문장 ${p.ui} 불일치 ${bad}건 (${c.gs.map(g => NM[g.type!]).join('·')})` : `✓ 문장 ${p.ui} 일치 (${c.na}자)`, bad ? 'bad' : 'ok');
+  follow(base >= 300); updateProgress();
+  if (bad && input('oStop').checked) { p.playing = false; updatePlayBtn(); $('lvS').textContent += ' — 확인 후 ▶ 계속'; return; }
+  const ms = base < 150 ? base : base * Math.min(3, Math.max(.6, c.na / 35)); // 긴 문장은 더 오래 보여줌
+  p.timer = window.setTimeout(tick, bad ? Math.max(ms, 1500) : ms);
+}
+
+function skipToEnd() { // 남은 문장을 한꺼번에 처리 — 기록·표시를 모아서 한 번에 붙인다
+  const p = P;
+  if (!p || p.done) return;
+  clearTimeout(p.timer);
+  clearNow();
+  const jobs: BadgeJob[] = [], frag = document.createDocumentFragment(), hideOk = input('logBad').checked;
+  while (p.ui < p.units.length) { const { U, job } = stepUnit(false); jobs.push(job); frag.append(logEl(job.n, U.c!, hideOk)); }
+  while (p.k < p.ev.length) applyEv(p.ev[p.k++], false, [], []);
+  $('log').append(frag);
+  addBadges(jobs);
+  $('logCnt').textContent = String(p.ui);
+  finish();
+}
+
+function finish() {
+  const p = P!, { A, D } = R!;
+  clearTimeout(p.timer); clearNow(); hideRulers(); p.done = true; p.playing = false;
+  // 재생 중 센 글자 수·문장별 직접 비교가 모두 비교 엔진 결과와 맞아야 통과
+  const ok = D.selfCheck && !p.inconsistent && p.eq === D.eq && p.df === D.groups.length && p.ia === R!.spA.length && p.ib === R!.spB.length;
+  const pass = ok && D.identical, v = $('verdict'), cntT = (t: GroupType) => D.groups.filter(g => g.type === t).length;
+  const badU = p.units.filter(u => u.c && u.c.gs.length).length;
+  v.className = pass ? 'pass' : 'fail';
+  v.textContent = !ok ? '⚠ 내부 검증 실패 — 결과를 신뢰하지 마세요' : pass ? '✅ 100% 일치' : `❌ 불일치 ${D.groups.length}건`;
+  setCheck(ok);
+  ($('prog').firstChild as HTMLElement).style.width = '100%';
+  $('lineNo').textContent = `문장 ${p.units.length}개 대조 완료 (불일치 문장 ${badU})`;
+  $('sEq').textContent = p.eq.toLocaleString();
+  $('sDf').textContent = D.groups.length ? `누락 ${cntT('miss')} · 추가 ${cntT('add')} · 변경 ${cntT('chg')}` : '0';
+  btn('btnPrev').disabled = btn('btnNext').disabled = !D.groups.length;
+  btn('btnPlay').disabled = btn('btnSkip').disabled = true;
+  btn('btnPlay').textContent = '✔ 완료';
+  for (const it of R!.items) it.classList.remove('hidden');
+  $('listCnt').textContent = D.groups.length ? String(D.groups.length) : '';
+  if (!D.groups.length) $('list').innerHTML = '<div class="none">불일치 없음<br><span style="font-weight:400;color:var(--sub)">비교 대상 ' + A.cp.length.toLocaleString() + '자가 모두 일치합니다.</span></div>';
+  setLive('', '', pass ? `✓ 대조 완료 — 문장 ${p.units.length}개 모두 일치` : ok ? `✗ 대조 완료 — 불일치 ${D.groups.length}건 (문장 ${badU}개)` : '⚠ 내부 검증 실패', pass ? 'ok' : 'bad');
+}
+
+function flash(el: HTMLElement) { el.scrollIntoView({ block: 'center' }); el.classList.add('__tv-fl'); setTimeout(() => el.classList.remove('__tv-fl'), 1300); }
+
+function go(g: number) {
+  if (!R || !R.D.groups.length) return;
+  if (P && P.playing) { P.playing = false; clearTimeout(P.timer); updatePlayBtn(); }
+  curG = (g + R.D.groups.length) % R.D.groups.length;
+  for (const root of [$('paneA'), R.idoc.body]) {
+    root.querySelectorAll('.__tv-cur').forEach(e => e.classList.remove('__tv-cur'));
+    const els = root.querySelectorAll('[data-g="' + curG + '"]');
+    els.forEach(e => e.classList.add('__tv-cur'));
+    els[0]?.scrollIntoView({ block: 'center' });
+  }
+  R.items.forEach((e, i) => e.classList.toggle('cur', i === curG));
+  R.items[curG]?.scrollIntoView({ block: 'nearest' });
+}
+
+/* ───────────── URL 불러오기 / 범위 클릭 선택 ───────────── */
+function decodeHtml(buf: ArrayBuffer, cs: string | null) {
+  if (!cs) {
+    const head = new TextDecoder('latin1').decode(buf.slice(0, 4096)), m = head.match(/<meta[^>]+charset\s*=\s*["']?([\w-]+)/i);
+    cs = m ? m[1] : 'utf-8';
+  }
+  try { return new TextDecoder(cs.toLowerCase()).decode(buf); } catch { return new TextDecoder('utf-8').decode(buf); }
+}
+
+async function loadUrl() {
+  const urlInput = input('urlH');
+  let url = urlInput.value.trim();
+  if (!url) { setStat('statH', '✗ URL을 입력해 주세요.', 'err'); return; }
+  if (!/^https?:\/\//i.test(url)) { url = 'https://' + url; urlInput.value = url; }
+  setStat('statH', '불러오는 중… ' + url);
+  btn('btnUrl').disabled = true;
+  let html: string, final = url;
+  try {
+    const r = await fetch('/api/proxy?url=' + encodeURIComponent(url) + (input('oInsecure').checked ? '&insecure=1' : ''), { cache: 'no-store' });
+    if (!r.ok) throw new Error(await r.text());
+    final = decodeURIComponent(r.headers.get('X-Final-Url') || encodeURIComponent(url));
+    html = decodeHtml(await r.arrayBuffer(), r.headers.get('X-Charset'));
+  } catch (e) {
+    setStat('statH', '✗ ' + (e as Error).message, 'err');
+    return;
+  } finally {
+    btn('btnUrl').disabled = false;
+  }
+  // 원래 사이트의 CSS·이미지가 보이도록 base 지정, 자동 이동 태그 제거
+  html = html.replace(/<meta[^>]+http-equiv\s*=\s*["']?refresh[^>]*>/gi, '').replace(/<base\b[^>]*>/gi, '');
+  const base = '<base href="' + final.replace(/"/g, '&quot;') + '">';
+  html = /<head[^>]*>/i.test(html) ? html.replace(/<head[^>]*>/i, m => m + base) : base + html;
+  area('textH').value = html;
+  const tmp = new DOMParser().parseFromString(html, 'text/html');
+  tmp.querySelectorAll('script,style,noscript,template').forEach(e => e.remove());
+  const textLen = (tmp.body?.textContent ?? '').replace(/\s+/g, '').length, scripts = (html.match(/<script\b/gi) || []).length;
+  setStat('statH', `✓ 불러옴 — 본문 글자 약 ${textLen.toLocaleString()}자${final !== url ? ' · 이동된 주소: ' + final : ''}`, 'good');
+  if (textLen < 300 && scripts) setStat('statH', `⚠ 불러왔지만 본문 글자가 약 ${textLen}자뿐입니다. 약관이 안 보인다면 자바스크립트로 내용을 그리거나 로그인이 필요한 페이지입니다. 그때는 실제 브라우저에서 약관을 띄운 뒤 개발자도구 → 약관 영역 → Copy outerHTML 해서 아래에 붙여넣어 주세요.`, 'err');
+}
+
+const TV_CLASSES = ['__tv-ok', '__tv-df', '__tv-ig', '__tv-mk'];
+const climb = (el: Element | null) => { while (el && el.classList && TV_CLASSES.some(c => el!.classList.contains(c))) el = el.parentElement; return el; };
+function cssPath(start: Element) {
+  let el = climb(start);
+  const parts: string[] = [];
+  while (el && el.nodeType === 1 && el.localName !== 'body' && el.localName !== 'html') {
+    if (el.id && /^[A-Za-z][\w-]*$/.test(el.id) && el.ownerDocument.querySelectorAll('#' + el.id).length === 1) { parts.unshift('#' + el.id); break; }
+    let s = el.localName;
+    const me = el, sib = [...(el.parentElement?.children ?? [])].filter(c => c.localName === me.localName && !/__tv-/.test(c.className || ''));
+    if (sib.length > 1) s += `:nth-of-type(${sib.indexOf(el) + 1})`;
+    parts.unshift(s);
+    el = el.parentElement;
+  }
+  return parts.join(' > ') || 'body';
+}
+function stopPick() {
+  if (!picker) return;
+  const d = picker.doc;
+  d.removeEventListener('mouseover', picker.over, true);
+  d.removeEventListener('click', picker.click, true);
+  d.querySelectorAll('.__tv-hov').forEach(e => e.classList.remove('__tv-hov'));
+  picker = null;
+  const b = btn('btnPick'); b.classList.remove('picking'); b.textContent = '🎯 화면에서 범위 클릭';
+}
+function startPick() {
+  if (picker) return stopPick();
+  if (!R) { $('warn').innerHTML = '<div>• 먼저 "검증 실행"을 눌러 화면을 띄운 뒤, 이 버튼을 누르고 화면에서 약관 영역을 클릭하세요.</div>'; return; }
+  if (P && P.playing) { P.playing = false; clearTimeout(P.timer); updatePlayBtn(); }
+  const d = R.idoc;
+  let cur: Element | null = null;
+  const over = (e: Event) => {
+    if (cur) cur.classList.remove('__tv-hov');
+    const t = e.target as Node;
+    cur = climb(t.nodeType === 1 ? t as Element : t.parentElement);
+    if (cur === d.body || cur === d.documentElement) cur = null;
+    if (cur) cur.classList.add('__tv-hov');
+  };
+  const click = (e: Event) => {
+    e.preventDefault(); e.stopPropagation(); e.stopImmediatePropagation();
+    const target = cur;
+    stopPick();
+    if (!target) return;
+    input('oSel').value = cssPath(target);
+    run();
+  };
+  d.addEventListener('mouseover', over, true);
+  d.addEventListener('click', click, true);
+  picker = { doc: d, over, click };
+  const b = btn('btnPick'); b.classList.add('picking'); b.textContent = '취소 (화면에서 약관 영역을 클릭하세요)';
+}
+
+function loadSample() {
+  src.word = null; src.wordInfo = null;
+  area('textW').value = ['아모레퍼시픽 상품 후원방문판매 거래약정서', '(직영점 판매원)', '3. 약정기간\t2027년 1월 1일 부터 2027년 6월 30일 까지',
+    '② 상품납품\t• 납품방법: 영업장 배송 등\t본사가 소비자에게 직배송', '[붙임7]\t개인정보 수집·이용 등 동의서',
+    '[붙임8-2]\t개인정보 처리업무위탁 합의서 (위탁자: 판매원, 수탁자: ㈜아모레퍼시픽)', '[붙임9]\t윤리서약서',
+    '약정 당사자는 위와 같이 “이 약정”을 체결하고, 약정서 2부를 작성하여 각각 기(서)명 날인(전자서명 포함)한 후 1부씩 보관합니다.'].join('\n');
+  area('textH').value = `<h3 style="text-align:center">아모레퍼시픽 상품 후원방문판매 거래약정서<br><small>(직영점 판매원)</small></h3>
+<table>
+ <tr><th>3. 약정기간</th><td colspan="2">2027년 1월 1일부터 2027년 6월 31일까지</td></tr>
+ <tr><th>② 상품납품</th><td>* 납품방법: 영업장 배송 등</td><td>본사가 소비자에게 직배송</td></tr>
+</table>
+<ul style="list-style:none;padding:0">
+ <li>[붙임7]개인정보 수집ㆍ이용 등 동의서</li>
+ <li>[붙임8-2]개인정보 처리업무위탁 합의서 (위탁자: 판매원, 수탁자: 대표)</li>
+ <li>[붙임9]윤리서약서 (필수)</li>
+</ul>
+<p>약정 당사자는 위와 같이 "이 약정"을 체결하고, 약정서 2부를 작성하여 각각 기(서)명 날인(전자서명 포함)한 후 보관합니다.</p>`;
+  setStat('statW', '예시 원문을 불러왔습니다.'); setStat('statH', '예시 HTML을 불러왔습니다.');
+  runAndScroll();
+}
+
+function runAndScroll() { run().then(r => { if (r) $('summary').scrollIntoView({ behavior: 'smooth' }); }); }
+const rerun = () => { if (R) run(); };
+
+/* ───────────── 연결 ───────────── */
+declare global {
+  interface Window { __tv?: { loadDocx: typeof loadDocx; run: typeof run; src: typeof src; readonly R: RunState | null } }
+}
+
+/** 화면 요소에 동작을 연결한다. 반환된 함수로 해제(React effect cleanup). */
+export function mountVerifier(): () => void {
+  const ac = new AbortController(), signal = ac.signal;
+
+  bindDrop('dropW', 'fileW', async f => {
+    if (!/\.docx$/i.test(f.name)) { setStat('statW', '✗ .docx 파일만 지원합니다. (.doc/.hwp는 Word에서 .docx로 저장하거나 본문을 붙여넣어 주세요)', 'err'); return; }
+    await loadDocx(await f.arrayBuffer(), f.name);
+  });
+  bindDrop('dropH', 'fileH', async f => { area('textH').value = await f.text(); setStat('statH', `✓ ${f.name} 불러옴`, 'good'); });
+  area('textW').addEventListener('input', () => {
+    if (area('textW').value.trim()) { src.word = null; src.wordInfo = null; setStat('statW', '붙여넣은 텍스트를 원문으로 사용합니다.'); }
+  }, { signal });
+
+  let raf = 0;
+  window.addEventListener('resize', () => { cancelAnimationFrame(raf); raf = requestAnimationFrame(() => { fitWord(); placeBadges(); }); }, { signal });
+  $<HTMLSelectElement>('wzoom').onchange = () => { fitWord(); placeBadges(); if (P && !P.done && P.now.length) follow(false); };
+
+  $('paneA').addEventListener('click', e => { // Word 글자를 누르면 화면 쪽 같은 위치로
+    if (!R) return;
+    const sp = closestIn(e.target, '[data-g],[data-n]');
+    if (!sp) return;
+    if (sp.dataset.g != null) return go(+sp.dataset.g);
+    const t = R.D.a2b[+sp.dataset.n!];
+    if (t >= 0 && R.spB.length) flash(findSpan(R.spB, t).el);
+  }, { signal });
+
+  btn('btnPlay').onclick = () => { if (!P || P.done) return; P.playing = !P.playing; updatePlayBtn(); clearTimeout(P.timer); if (P.playing) tick(); };
+  btn('btnSkip').onclick = skipToEnd;
+  btn('btnReplay').onclick = rerun;
+  input('logBad').onchange = () => { const only = input('logBad').checked; $('log').querySelectorAll('.lg').forEach(d => d.classList.toggle('hidden', only && d.classList.contains('ok'))); };
+  const tabs = document.querySelectorAll<HTMLButtonElement>('.rtab');
+  for (const t of tabs) t.onclick = () => {
+    tabs.forEach(x => x.classList.toggle('on', x === t));
+    $('logWrap').classList.toggle('hidden', t.dataset.t !== 'log');
+    $('list').classList.toggle('hidden', t.dataset.t !== 'list');
+  };
+  btn('btnRun').onclick = runAndScroll;
+  btn('btnPrev').onclick = () => go(curG - 1);
+  btn('btnNext').onclick = () => go(curG + 1);
+  for (const id of ['oWs', 'oUni', 'oNum', 'oHid', 'oIgn', 'oSel', 'oJs']) input(id).onchange = rerun;
+  btn('btnUrl').onclick = loadUrl;
+  input('urlH').addEventListener('keydown', e => { if (e.key === 'Enter') loadUrl(); }, { signal });
+  btn('btnReload').onclick = () => { forceReload = true; if (area('textH').value.trim()) run(); };
+  btn('btnPick').onclick = startPick;
+  btn('btnSample').onclick = loadSample;
+
+  window.__tv = { loadDocx, run, src, get R() { return R; } };
+
+  return () => {
+    ac.abort();
+    cancelAnimationFrame(raf);
+    stopPlayback();
+    stopPick();
+    runSeq++;
+    delete window.__tv;
+  };
+}
