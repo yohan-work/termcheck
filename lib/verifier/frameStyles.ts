@@ -3,7 +3,11 @@ export const TV_CSS = `
 .__tv-ok { background:rgba(22,163,74,.14); cursor:pointer; }
 .__tv-df { background:#fecaca; color:#7f1d1d; outline:1px solid #ef4444; border-radius:2px; cursor:pointer; }
 .__tv-ig { background:#e5e7eb; color:#6b7280; }
-.__tv-mk { display:inline-block; font:700 11px/1.5 -apple-system,sans-serif; background:#dc2626; color:#fff; border-radius:3px; padding:0 5px; margin:0 2px; cursor:pointer; vertical-align:middle; white-space:nowrap; max-width:260px; overflow:hidden; text-overflow:ellipsis; }
+/* 빠진·더해진 자리 표시: 폭 0의 빨간 세로선이라 문장 모양(줄바꿈·간격)을 바꾸지 않는다. 라벨은 가리키거나 선택했을 때만 글자 위에 뜬다. */
+.__tv-mk { display:inline-block; position:relative; width:0; height:1em; vertical-align:baseline; cursor:pointer; }
+.__tv-mk::before { content:''; position:absolute; left:-4px; top:-.2em; width:8px; height:1.4em; background:linear-gradient(90deg,transparent 3px,#dc2626 3px,#dc2626 5px,transparent 5px); }
+.__tv-mk::after { content:attr(data-label); position:absolute; left:0; bottom:calc(100% + .3em); transform:translateX(-50%); font:700 11px/1.5 -apple-system,sans-serif; background:#dc2626; color:#fff; border-radius:3px; padding:0 6px; white-space:nowrap; max-width:280px; overflow:hidden; text-overflow:ellipsis; pointer-events:none; opacity:0; transition:opacity .15s; z-index:2147483002; box-shadow:0 1px 4px rgba(0,0,0,.25); }
+.__tv-mk:hover::after, .__tv-mk.__tv-cur::after, .__tv-mk.__tv-now::after { opacity:1; }
 .__tv-fmt { outline:1.5px dashed #dc2626; outline-offset:1px; cursor:pointer; }
 .__tv-cur { outline:3px solid #f59e0b !important; outline-offset:1px; }
 .__tv-fl { outline:3px solid #2563eb !important; outline-offset:1px; background:#bfdbfe !important; }
@@ -22,7 +26,12 @@ noscript { display:none !important; }
 .__tv-p { background:transparent !important; color:inherit !important; outline:none !important; opacity:.35; }
 .__tv-mk.__tv-p { display:none; }
 .__tv-now { background:#fde047 !important; outline:2px solid #eab308 !important; opacity:1 !important; }
-.__tv-df.__tv-now, .__tv-mk.__tv-now { background:#ef4444 !important; color:#fff !important; outline:3px solid #991b1b !important; }
+.__tv-df.__tv-now { background:#ef4444 !important; color:#fff !important; outline:3px solid #991b1b !important; }
+.__tv-mk.__tv-now, .__tv-mk.__tv-cur { background:none !important; outline:none !important; }
+.__tv-mk.__tv-now::before, .__tv-mk.__tv-cur::before { background:linear-gradient(90deg,transparent 2px,#dc2626 2px,#dc2626 6px,transparent 6px); }
+/* "표시" 끄기: 표시를 모두 걷어 원래 문서 그대로 보기 */
+.__tv-off .__tv-ok, .__tv-off .__tv-df, .__tv-off .__tv-ig, .__tv-off .__tv-fmt, .__tv-off .__tv-cur, .__tv-off .__tv-now, .__tv-off .__tv-fl { background:transparent !important; color:inherit !important; outline:none !important; opacity:1 !important; }
+.__tv-off .__tv-mk, .__tv-off .tvbadge, .__tv-off .tvruler { display:none !important; }
 `;
 
 export const TV_STYLE_TAG = `<style id="tvcss">${TV_CSS}</style>`;
