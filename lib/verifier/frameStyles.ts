@@ -12,6 +12,8 @@ export const TV_CSS = `
 .__tv-cur { outline:3px solid #f59e0b !important; outline-offset:1px; }
 .__tv-fl { outline:3px solid #2563eb !important; outline-offset:1px; background:#bfdbfe !important; }
 noscript { display:none !important; }
+::highlight(tvfind) { background-color:#fde68a; color:#000; }
+::highlight(tvfindcur) { background-color:#f97316; color:#fff; }
 .__tv-nob::before, .__tv-noa::after { content:none !important; }
 .__tv-nolst { list-style-type:none !important; } .__tv-nolst::marker { content:none !important; }
 .__tv-pseudo { margin-right:.3em; }
