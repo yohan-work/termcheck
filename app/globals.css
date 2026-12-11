@@ -96,7 +96,7 @@ button:disabled { opacity:.35; cursor:not-allowed; }
 .spacer { flex:1; }
 select { font:inherit; font-size:13.5px; padding:8px 10px; border:0; border-radius:10px; background:var(--field); color:var(--ink2); }
 /* 결과 레이아웃: Word(보조) | 화면(메인) | 사이드바 */
-#result { flex:1; display:grid; grid-template-columns:minmax(0, 1fr) minmax(0, 1fr) 360px; gap:12px; min-height:0; }
+#result { position:relative; flex:1; display:grid; grid-template-columns:minmax(0, 1fr) minmax(0, 1fr) 360px; gap:12px; min-height:0; }
 #result.wfold { grid-template-columns:44px minmax(420px, 1fr) 360px; }
 .pane { background:var(--card); border:0; border-radius:20px; display:flex; flex-direction:column; min-width:0; overflow:hidden; }
 .pane.main { box-shadow:0 0 0 1.5px rgba(49,130,246,.35); }
@@ -269,3 +269,15 @@ button.report.hot:hover:not(:disabled) { background:#d9323f; }
 .fbar .spacer { flex:1; }
 .fbar .hl { display:flex; gap:6px; align-items:center; font-size:12.5px; color:var(--sub); white-space:nowrap; cursor:pointer; }
 .fbar .hl input { accent-color:#8b95a1; width:14px; height:14px; }
+
+/* 로딩 스피너 */
+@keyframes tvspin { to { transform:rotate(360deg); } }
+.spin { display:inline-block; flex:none; width:14px; height:14px; border-radius:50%; border:2px solid rgba(255,255,255,.18); border-top-color:var(--accent2); animation:tvspin .8s linear infinite; vertical-align:-2px; }
+.spin.lg { width:38px; height:38px; border-width:3.5px; }
+.tvload { position:absolute; inset:0; z-index:20; display:flex; flex-direction:column; align-items:center; justify-content:center; gap:12px; background:rgba(16,16,20,.72); backdrop-filter:blur(2px); border-radius:16px; text-align:center; }
+.tvload.hidden { display:none; }
+.tvload b { font-size:15px; font-weight:600; color:var(--ink); }
+.tvload small { font-size:12.5px; color:var(--sub); min-height:18px; font-variant-numeric:tabular-nums; }
+.stat.busy::before { content:''; display:inline-block; width:12px; height:12px; margin-right:8px; border-radius:50%; border:2px solid rgba(255,255,255,.18); border-top-color:var(--accent2); animation:tvspin .8s linear infinite; vertical-align:-2px; }
+button.busy { position:relative; color:transparent !important; }
+button.busy::after { content:''; position:absolute; left:50%; top:50%; width:14px; height:14px; margin:-9px 0 0 -9px; border-radius:50%; border:2px solid rgba(255,255,255,.25); border-top-color:#fff; animation:tvspin .8s linear infinite; }
