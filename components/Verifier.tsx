@@ -5,13 +5,13 @@ import { mountVerifier } from '@/lib/verifier/controller';
 import { TV_CSS } from '@/lib/verifier/frameStyles';
 
 type WMode = 'file' | 'paste';
-type HMode = 'url' | 'file' | 'paste';
+type HMode = 'url' | 'local' | 'file' | 'paste';
 
 function Seg<T extends string>({ value, onChange, items }: { value: T; onChange: (v: T) => void; items: [T, string][] }) {
   return (
     <div className="seg" role="tablist">
       {items.map(([k, label]) => (
-        <button key={k} type="button" role="tab" aria-selected={value === k} className={value === k ? 'on' : ''} onClick={() => onChange(k)}>{label}</button>
+        <button key={k} type="button" role="tab" data-seg={k} aria-selected={value === k} className={value === k ? 'on' : ''} onClick={() => onChange(k)}>{label}</button>
       ))}
     </div>
   );
@@ -78,7 +78,7 @@ export default function Verifier() {
                 </div>
                 <span className="ok-chip">✓ 준비됨</span>
               </div>
-              <Seg value={hMode} onChange={setHMode} items={[['url', 'URL'], ['file', 'HTML 파일'], ['paste', 'HTML 붙여넣기']]} />
+              <Seg value={hMode} onChange={setHMode} items={[['url', 'URL'], ['local', '로컬·사내'], ['file', 'HTML 파일'], ['paste', '붙여넣기']]} />
               <div className={hMode === 'url' ? '' : 'hidden'}>
                 <div className="urlrow">
                   <input type="text" id="urlH" placeholder="https://example.com/terms" />
@@ -87,6 +87,23 @@ export default function Verifier() {
                 <label className="chk" title="사내 개발/스테이징 서버의 자체 서명 인증서 오류를 무시">
                   <input type="checkbox" id="oInsecure" /> 인증서 오류 무시 (사내 테스트 서버용)
                 </label>
+              </div>
+              <div className={hMode === 'local' ? '' : 'hidden'}>
+                <p className="lochelp">localhost·사내 서버·로그인이 필요한 페이지는 서버가 대신 읽을 수 없어요. <b>내 브라우저에서 연 화면 그대로</b> 가져옵니다.</p>
+                <ol className="locsteps">
+                  <li>
+                    <span>처음 한 번만, 이 버튼을 <b>북마크바로 끌어다 놓으세요.</b></span>
+                    <a id="bmLink" className="bm" draggable title="클릭하지 말고 북마크바로 끌어다 놓으세요">📥 termcheck로 보내기</a>
+                  </li>
+                  <li>
+                    <span>주소를 넣고 열기 — 새 탭에 페이지가 열려요.</span>
+                    <div className="urlrow">
+                      <input type="text" id="urlL" placeholder="http://localhost:3000/terms" />
+                      <button id="btnOpenL">열기</button>
+                    </div>
+                  </li>
+                  <li><span>열린 탭에서 약관이 보이면 북마크 <b>📥 termcheck로 보내기</b>를 누르세요. 이 화면으로 자동으로 들어와요.</span></li>
+                </ol>
               </div>
               <div className={hMode === 'file' ? '' : 'hidden'}>
                 <div className="drop" id="dropH">
