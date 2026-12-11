@@ -2,6 +2,32 @@
   "name": "termcheck",
   "version": "0.2.0",
   "private": true,
+  "description": "Word(.docx) 원문과 실제 웹 화면을 문장 단위로 글자 완전 일치 대조하는 약관 검증 도구",
+  "keywords": [
+    "terms-of-service",
+    "privacy-policy",
+    "diff",
+    "docx",
+    "compliance",
+    "legal",
+    "text-comparison",
+    "myers-diff",
+    "nextjs",
+    "korean"
+  ],
+  "homepage": "https://termcheck-chi.vercel.app",
+  "bugs": {
+    "url": "https://github.com/yohan-work/termcheck/issues"
+  },
+  "repository": {
+    "type": "git",
+    "url": "git+https://github.com/yohan-work/termcheck.git"
+  },
+  "license": "MIT",
+  "author": "yohan-work",
+  "engines": {
+    "node": ">=20.9.0"
+  },
   "scripts": {
     "dev": "next dev -H 127.0.0.1 -p 8765",
     "build": "next build",
