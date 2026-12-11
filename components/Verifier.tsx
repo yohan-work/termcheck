@@ -168,6 +168,12 @@ export default function Verifier() {
                 <option value="1.25">125%</option>
               </select>
             </h3>
+            <div className="fbar">
+              <input type="search" id="findA" placeholder="Word 원문에서 찾기" autoComplete="off" spellCheck={false} />
+              <span className="fcnt" id="findAc" />
+              <button className="sm" id="findAp" title="이전 (Shift+Enter)" disabled>↑</button>
+              <button className="sm" id="findAn" title="다음 (Enter)" disabled>↓</button>
+            </div>
             <div id="paneA" />
             <button className="wrail" id="btnWOpen" title="Word 원문 펼치기">⟩<span>Word 원문</span></button>
           </div>
@@ -188,6 +194,16 @@ export default function Verifier() {
               </label>
               <button className="sm" id="btnReload" title="화면을 처음 상태로 다시 불러온 뒤 대조">새로고침</button>
             </h3>
+            <div className="fbar">
+              <input type="search" id="findB" placeholder="화면에서 찾기" autoComplete="off" spellCheck={false} />
+              <span className="fcnt" id="findBc" />
+              <button className="sm" id="findBp" title="이전 (Shift+Enter)" disabled>↑</button>
+              <button className="sm" id="findBn" title="다음 (Enter)" disabled>↓</button>
+              <span className="spacer" />
+              <label className="hl" title="한쪽을 스크롤하면 다른 쪽도 같은 문장 위치로 따라 내려가요">
+                <input type="checkbox" id="oSync" defaultChecked /> 스크롤 같이
+              </label>
+            </div>
             <iframe id="paneB" title="화면 미리보기" sandbox="allow-same-origin" />
           </div>
 

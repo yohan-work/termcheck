@@ -5,6 +5,7 @@ import { computeDiff } from './diffClient';
 import type { DiffResult, Group, GroupType } from './diff';
 import { TV_STYLE_TAG } from './frameStyles';
 import { saveInputs, loadInputs } from './persist';
+import { createFinder } from './find';
 import { buildLocator, buildRows, rowLine, toTsv, toCsv, type ReportRow } from './report';
 
 /* ───────────── 타입 ───────────── */
@@ -97,6 +98,7 @@ let R: RunState | null = null;
 let P: Play | null = null;
 let curG = -1;
 let forceReload = false;
+let finders: { refresh(): void }[] = [];
 let runSeq = 0;
 const frame = { src: '', js: false, loaded: new WeakSet<Document>() };
 let picker: { doc: Document; over: (e: Event) => void; click: (e: Event) => void } | null = null;
@@ -207,6 +209,7 @@ function goFmt(fi: number) {
     els.forEach(e => e.classList.add('__tv-cur'));
     els[0]?.scrollIntoView({ block: 'center' });
   }
+  holdSync();
   R.fItems.forEach((e, i) => e.classList.toggle('cur', i === fi));
   R.fItems[fi]?.scrollIntoView({ block: 'nearest' });
 }
@@ -402,7 +405,7 @@ function stopPlayback() { if (P) { clearTimeout(P.timer); P.playing = false; } }
 function hookFrame(idoc: Document) {
   idoc.addEventListener('click', e => { if (closestIn(e.target, 'a,button,input,select,label,form')) e.preventDefault(); }, true); // 링크·폼으로 화면이 다른 페이지로 넘어가지 않도록
   idoc.addEventListener('submit', e => e.preventDefault(), true);
-  idoc.addEventListener('scroll', () => requestAnimationFrame(placeRulerB), true);
+  idoc.addEventListener('scroll', () => { requestAnimationFrame(placeRulerB); onPaneScroll('B'); }, true);
   idoc.defaultView?.addEventListener('resize', () => requestAnimationFrame(placeRulerB));
   idoc.addEventListener('click', e => { // 화면 글자를 누르면 Word 쪽 같은 위치로
     if (!R || R.idoc !== idoc || picker) return;
@@ -513,6 +516,7 @@ async function run(): Promise<RunState | null> {
   const pA = paint(SA, D.ga, D.groups, 'A', paneA, document, fg.flatMap(g => [g.a0, g.a1])),
     pB = paint(SB, D.gb, D.groups, 'B', broot, idoc, fg.flatMap(g => [g.b0, g.b1]));
   markFmt(pA.spans, fg, 'a'); markFmt(pB.spans, fg, 'b');
+  for (const f of finders) f.refresh(); // 글자 노드가 새로 만들어졌으니 검색도 다시
   if (sel) broot.scrollIntoView({ block: 'start' });
 
   // 요약 (최종 판정은 재생이 끝난 뒤 finish()에서)
@@ -764,6 +768,7 @@ function unionRect(els: HTMLElement[]) {
 }
 function follow(smooth: boolean) {
   if (!P) return;
+  holdSync(smooth ? 900 : 300);
   const beh: ScrollBehavior = smooth ? 'smooth' : 'auto';
   const elsA = P.now.filter(x => x.ownerDocument === document), elsB = P.now.filter(x => x.ownerDocument !== document);
   const pa = $('paneA'), uA = unionRect(elsA);
@@ -790,6 +795,39 @@ function scrollChain(el: HTMLElement) {
   out.push(doc.scrollingElement || doc.documentElement);
   return out;
 }
+/* ───────────── 스크롤 같이 내리기 ─────────────
+ * 한쪽 패널 맨 위에 보이는 글자를 찾아, 비교 결과로 짝지어진 다른 쪽 글자를 같은 높이에 맞춘다. */
+let syncBy: '' | 'A' | 'B' | '*' = '', syncUntil = 0, syncRaf = 0;
+/** 프로그램이 양쪽을 함께 옮길 때(불일치 이동·재생)는 잠시 동기화를 멈춘다 */
+function holdSync(ms = 500) { syncBy = '*'; syncUntil = performance.now() + ms; }
+function firstShown(spans: Span[], top: number) { // 화면 위쪽 경계 아래에 처음 걸리는 글자 (문서 순서 ≒ 위→아래)
+  let lo = 0, hi = spans.length - 1;
+  while (lo < hi) { const m = (lo + hi) >> 1; if (spans[m].el.getBoundingClientRect().bottom <= top) lo = m + 1; else hi = m; }
+  for (let i = lo; i < spans.length && i < lo + 50; i++) if (spans[i].el.getClientRects().length) return spans[i];
+  return spans[lo];
+}
+function syncFrom(side: 'A' | 'B') {
+  if (!R || !input('oSync').checked || (P && P.playing) || !R.spA.length || !R.spB.length) return;
+  const now = performance.now();
+  if (now < syncUntil && syncBy !== side) return; // 방금 반대쪽이 옮긴 스크롤에 다시 반응하지 않음
+  const pa = $('paneA'), iw = $<HTMLIFrameElement>('paneB').contentWindow;
+  if (!iw) return;
+  const aTop = pa.getBoundingClientRect().top;
+  const [from, fromTop, fromH] = side === 'A' ? [R.spA, aTop, pa.clientHeight] : [R.spB, 0, iw.innerHeight];
+  const s = firstShown(from, fromTop);
+  if (!s) return;
+  const frac = (s.el.getBoundingClientRect().top - fromTop) / fromH;
+  const map = side === 'A' ? R.D.a2b : R.D.b2a, n = side === 'A' ? R.A.cp.length : R.B.cp.length;
+  let k = s.s;
+  while (k < n && map[k] < 0) k++; // 불일치 글자는 짝이 없으니 다음 일치 글자로
+  if (k >= n) return;
+  const t = findSpan(side === 'A' ? R.spB : R.spA, map[k]).el;
+  syncBy = side; syncUntil = now + 150;
+  if (side === 'A') bringTo(t, t.getBoundingClientRect().top, frac, false);
+  else pa.scrollTop += t.getBoundingClientRect().top - aTop - frac * pa.clientHeight;
+}
+function onPaneScroll(side: 'A' | 'B') { cancelAnimationFrame(syncRaf); syncRaf = requestAnimationFrame(() => syncFrom(side)); }
+
 function bringTo(el: HTMLElement, top: number, frac: number, smooth: boolean) {
   let point = top;
   for (const s of scrollChain(el)) {
@@ -954,12 +992,14 @@ function applyMarks() {
   $<HTMLIFrameElement>('paneB').contentDocument?.documentElement.classList.toggle('__tv-off', off);
 }
 
-function flash(el: HTMLElement) { el.scrollIntoView({ block: 'center' }); el.classList.add('__tv-fl'); setTimeout(() => el.classList.remove('__tv-fl'), 1300); }
+function flash(el: HTMLElement) {
+  holdSync(); el.scrollIntoView({ block: 'center' }); el.classList.add('__tv-fl'); setTimeout(() => el.classList.remove('__tv-fl'), 1300); }
 
 function go(g: number) {
   if (!R || !R.D.groups.length) return;
   if (P && P.playing) { P.playing = false; clearTimeout(P.timer); updatePlayBtn(); }
   curG = (g + R.D.groups.length) % R.D.groups.length;
+  holdSync();
   for (const root of [$('paneA'), R.idoc.body]) {
     root.querySelectorAll('.__tv-cur').forEach(e => e.classList.remove('__tv-cur'));
     const els = root.querySelectorAll('[data-g="' + curG + '"]');
@@ -1284,6 +1324,11 @@ export function mountVerifier(): () => void {
   btn('btnReload').onclick = () => { forceReload = true; if (area('textH').value.trim()) run(); };
   btn('btnPick').onclick = startPick;
   input('oMarks').onchange = applyMarks;
+  $('paneA').addEventListener('scroll', () => onPaneScroll('A'), { passive: true, signal });
+  finders = [
+    createFinder(() => $('paneA'), { input: input('findA'), count: $('findAc'), prev: btn('findAp'), next: btn('findAn') }),
+    createFinder(() => $<HTMLIFrameElement>('paneB').contentDocument?.body, { input: input('findB'), count: $('findBc'), prev: btn('findBp'), next: btn('findBn') }),
+  ];
   btn('btnSample').onclick = loadSample;
 
   window.__tv = { loadDocx, run, src, get R() { return R; } };

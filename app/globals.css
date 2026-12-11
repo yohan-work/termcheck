@@ -106,7 +106,7 @@ select { font:inherit; font-size:13.5px; padding:8px 10px; border:0; border-radi
 #paneB { flex:1; border:0; width:100%; background:#fff; }
 button.fold { padding:4px 9px; color:var(--sub); }
 .wrail { display:none; }
-#result.wfold #paneWord > h3, #result.wfold #paneA { display:none; }
+#result.wfold #paneWord > h3, #result.wfold #paneWord > .fbar, #result.wfold #paneA { display:none; }
 #result.wfold .wrail { display:flex; flex:1; flex-direction:column; align-items:center; gap:12px; padding:14px 0; border-radius:0; background:transparent; color:var(--sub); font-size:14px; }
 #result.wfold .wrail span { writing-mode:vertical-rl; font-size:13px; letter-spacing:.05em; }
 #result.wfold .wrail:hover { color:var(--ink); background:var(--card2); }
@@ -258,3 +258,14 @@ button.report.hot:hover:not(:disabled) { background:#d9323f; }
 .rtbl small { color:var(--sub); font-size:12px; } .rtbl small.act { color:#7ee2a4; font-weight:600; }
 .rtbl .nil { color:var(--sub2); }
 .rdft { margin:0; padding:10px 20px 14px; font-size:12px; color:var(--sub2); border-top:1px solid var(--line); }
+
+/* 패널별 찾기 */
+.fbar { display:flex; align-items:center; gap:6px; padding:7px 14px; border-bottom:1px solid var(--line); min-width:0; }
+.fbar input[type=search] { flex:0 1 220px; min-width:90px; font:inherit; font-size:12.5px; padding:5px 10px; border-radius:8px; border:1px solid var(--line2); background:var(--field); color:var(--ink); outline:0; }
+.fbar input[type=search]:focus { border-color:var(--accent); }
+.fbar .fcnt { font-size:12px; color:var(--sub); min-width:34px; font-variant-numeric:tabular-nums; white-space:nowrap; }
+.fbar .fcnt.none { color:#ff6b78; }
+.fbar button.sm { padding:3px 8px; }
+.fbar .spacer { flex:1; }
+.fbar .hl { display:flex; gap:6px; align-items:center; font-size:12.5px; color:var(--sub); white-space:nowrap; cursor:pointer; }
+.fbar .hl input { accent-color:#8b95a1; width:14px; height:14px; }
