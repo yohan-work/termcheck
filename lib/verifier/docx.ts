@@ -89,6 +89,8 @@ interface ParaProps {
 interface StyleDef {
   type: string | null; based: string | null; pPr: Element | null; rPr: Element | null; tblPr: Element | null;
   numId: string | null; ilvl: number | null;
+  /** 표 스타일의 조건부 서식 (firstRow·lastRow·firstCol·lastCol·wholeTable) 글자 속성 */
+  cond: Record<string, Element | null>;
 }
 interface Lvl { start: number; fmt: string; text: string; lgl: boolean; pPr: Element | null; rPr: Element | null; suff: string }
 
@@ -99,8 +101,8 @@ function runCss(o: RunProps) {
   const s: string[] = [];
   if (o.font) s.push(`font-family:${fontStack(o.font)}`);
   if (o.sz) s.push(`font-size:${o.sz}pt`);
-  if (o.b) s.push('font-weight:700');
-  if (o.i) s.push('font-style:italic');
+  s.push(o.b ? 'font-weight:700' : 'font-weight:400'); // 굵은 문단 안의 '굵게 해제' 글자가 굵게를 물려받지 않도록 항상 명시
+  s.push(o.i ? 'font-style:italic' : 'font-style:normal');
   const deco = [o.u && 'underline', o.s && 'line-through'].filter(Boolean);
   if (deco.length) s.push('text-decoration:' + deco.join(' '));
   if (o.color) s.push('color:' + o.color);
@@ -196,6 +198,7 @@ export async function parseDocx(buf: ArrayBuffer): Promise<{ root: HTMLDivElemen
       styles[id] = {
         type, based: wv(kid(s, 'basedOn')), pPr, rPr: kid(s, 'rPr'), tblPr: kid(s, 'tblPr'),
         numId: np ? wv(kid(np, 'numId')) : null, ilvl: np && kid(np, 'ilvl') ? +(wv(kid(np, 'ilvl')) ?? 0) : null,
+        cond: Object.fromEntries(kids(s, 'tblStylePr').map(t => [t.getAttribute('w:type') ?? '', kid(t, 'rPr')])),
       };
       if (s.getAttribute('w:default') === '1') { if (type === 'paragraph') defPara = id; if (type === 'table') defTbl = id; }
     }
@@ -211,6 +214,8 @@ export async function parseDocx(buf: ArrayBuffer): Promise<{ root: HTMLDivElemen
     return { numId, ilvl };
   };
   const baseR = applyR({ sz: 10, font: null }, defR);
+  /** 지금 그리는 표 칸에 적용할 표 스타일 글자 속성 (중첩 표를 위해 스택) */
+  const cellR: Element[][] = [];
   const baseP = applyP({ jc: 'left', left: 0, right: 0, first: 0, before: 0, after: 0, line: 240, rule: 'auto' }, defP);
 
   /* 번호 */
@@ -302,6 +307,7 @@ export async function parseDocx(buf: ArrayBuffer): Promise<{ root: HTMLDivElemen
     info.paras++;
     const pPr = kid(p, 'pPr'), sid = wv(kid(pPr, 'pStyle')) || defPara, sch = chain(sid);
     const po = { ...baseP }, ro = { ...baseR };
+    for (const r of cellR[cellR.length - 1] ?? []) applyR(ro, r); // 표 스타일 → 문단 스타일 → 글자 순으로 덮어씀
     for (const s of sch) { applyP(po, s.pPr); applyR(ro, s.rPr); }
     const np = kid(pPr, 'numPr'), sn = styleNum(sid);
     const numId = np && kid(np, 'numId') ? wv(kid(np, 'numId')) : sn.numId;
@@ -316,7 +322,7 @@ export async function parseDocx(buf: ArrayBuffer): Promise<{ root: HTMLDivElemen
     const css = [`text-align:${align}`, `margin:${po.before}px ${po.right}px ${po.after}px ${po.left}px`, `text-indent:${po.first}px`];
     css.push(po.rule === 'auto' ? `line-height:${(po.line / 240 * 1.2).toFixed(3)}` : `line-height:${po.line / TW}px`);
     if (po.bg) css.push('background:' + po.bg);
-    const pcss = runCss(ro);
+    const pcss = runCss({ ...ro, u: false, s: false }); // 밑줄·취소선은 자식이 끌 수 없으므로 문단에는 걸지 않고 글자마다 건다
     el.style.cssText = css.join(';') + (pcss ? ';' + pcss : '');
     if (L && numId != null) {
       const lb = label(numId, ilvl);
@@ -324,9 +330,17 @@ export async function parseDocx(buf: ArrayBuffer): Promise<{ root: HTMLDivElemen
         info.autonum++;
         const lo = applyR({ ...ro }, L.rPr);
         const s = document.createElement('span');
-        s.className = 'autonum'; s.title = 'Word 자동번호(재현값)'; s.textContent = lb + ' ';
-        s.style.cssText = runCss(lo) + (po.first < 0 ? `;display:inline-block;text-indent:0;min-width:${-po.first}px` : ';margin-right:.4em');
+        // 번호 뒤 구분 문자는 번호 서식(w:suff)을 따른다: tab(기본)·nothing → 글자 없음(간격은 CSS로만), space → 띄어쓰기.
+        // 탭은 칸 맞춤용이라 비교하지 않으므로, 여기에 띄어쓰기를 넣으면 화면의 "1.판매원"이 띄어쓰기 누락으로 잘못 잡힌다.
+        s.className = 'autonum'; s.title = 'Word 자동번호(재현값)'; s.textContent = lb + (L.suff === 'space' ? ' ' : '');
+        s.style.cssText = runCss(lo) + (po.first < 0 ? `;display:inline-block;text-indent:0;min-width:${-po.first}px` : L.suff === 'nothing' ? '' : ';margin-right:.4em');
         el.append(s);
+        if (L.suff !== 'space' && L.suff !== 'nothing') {
+          // 번호 뒤 탭 자리. 화면이 "①항목"이든 "① 항목"이든 맞도록, 대조할 때 화면에 띄어쓰기가 있으면 이 자리를 띄어쓰기로 바꾼다
+          const g = document.createElement('span');
+          g.className = 'autogap'; g.textContent = '\t'; g.style.cssText = 'font-size:0';
+          el.append(g);
+        }
       }
     }
     inline(p, el, ro);
@@ -356,6 +370,17 @@ export async function parseDocx(buf: ArrayBuffer): Promise<{ root: HTMLDivElemen
     const ti = kid(tblPr, 'tblInd');
     if (ti && jc !== 'center') tb.style.marginLeft = tw(ti.getAttribute('w:w') ?? '0') + 'px';
     const rows = kids(t, 'tr'), open: Record<number, HTMLTableCellElement> = {};
+    // 표 스타일 글자 속성: 기본 + 조건부(첫 행 굵게 등). tblLook이 없으면 Word 기본값(04A0: 첫 행·첫 열)
+    const look = kid(tblPr, 'tblLook'), lv = parseInt(look?.getAttribute('w:val') ?? '04A0', 16) || 0;
+    const lk = (a: string, bit: number) => { const v = look?.getAttribute('w:' + a); return v != null ? v === '1' || v === 'true' : !!(lv & bit); };
+    const L = { fr: lk('firstRow', 0x20), lr: lk('lastRow', 0x40), fc: lk('firstColumn', 0x80), lc: lk('lastColumn', 0x100) };
+    const condR = (type: string) => tsc.map(st => st.cond[type]).filter((x): x is Element => !!x);
+    const baseTR = [...tsc.map(st => st.rPr).filter((x): x is Element => !!x), ...condR('wholeTable')];
+    const cellRuns = (ri: number, col: number, last: boolean) => [
+      ...baseTR,
+      ...(L.fc && col === 0 ? condR('firstCol') : []), ...(L.lc && last ? condR('lastCol') : []),
+      ...(L.fr && ri === 0 ? condR('firstRow') : []), ...(L.lr && ri === rows.length - 1 ? condR('lastRow') : []),
+    ];
     rows.forEach((r, ri) => {
       const tr = document.createElement('tr'), trh = kid(kid(r, 'trPr'), 'trHeight');
       if (trh) tr.style.height = tw(wv(trh) ?? '0') + 'px';
@@ -366,7 +391,7 @@ export async function parseDocx(buf: ArrayBuffer): Promise<{ root: HTMLDivElemen
         if (vm && wv(vm) !== 'restart' && open[col]) {
           const host = open[col];
           host.rowSpan++;
-          if (c.textContent?.trim()) block(c, host, false); // 병합된 칸에 글자가 있으면 잃지 않도록 위 칸에 붙임
+          if (c.textContent?.trim()) { cellR.push(cellRuns(ri, col, col + span >= (grid.length || cells.length))); block(c, host, false); cellR.pop(); } // 병합된 칸에 글자가 있으면 잃지 않도록 위 칸에 붙임
           if (ri === rows.length - 1) host.style.borderBottom = B('bottom') || '';
           col += span;
           return;
@@ -389,7 +414,9 @@ export async function parseDocx(buf: ArrayBuffer): Promise<{ root: HTMLDivElemen
         css.push('vertical-align:' + (va === 'center' ? 'middle' : va === 'bottom' ? 'bottom' : 'top'));
         td.style.cssText = css.join(';');
         if (vm) open[col] = td; else delete open[col];
+        cellR.push(cellRuns(ri, col, lastCol));
         block(c, td, false);
+        cellR.pop();
         tr.append(td);
         col += span;
       });
