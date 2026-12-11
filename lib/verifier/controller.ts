@@ -38,7 +38,33 @@ const visible = (e: Element) => e.getClientRects().length > 0;
 function setStat(id: string, msg: string, cls = '') { const e = $(id); e.textContent = msg; e.className = 'stat ' + cls; }
 
 /* ───────────── 상태 ───────────── */
-const src: { word: HTMLElement | null; wordInfo: DocxInfo | null } = { word: null, wordInfo: null };
+const src: { word: HTMLElement | null; wordInfo: DocxInfo | null; wordName: string; htmlName: string } = { word: null, wordInfo: null, wordName: '', htmlName: '' };
+
+/* ───────────── 화면 전환: 입력 ↔ 결과 (브라우저 뒤로 가기 지원) ───────────── */
+type View = 'setup' | 'result';
+const RESULT_HASH = '#result';
+function showView(v: View, push = true) {
+  $('viewSetup').classList.toggle('hidden', v !== 'setup');
+  $('viewResult').classList.toggle('hidden', v !== 'result');
+  document.body.dataset.view = v;
+  if (v === 'result' && push && location.hash !== RESULT_HASH) history.pushState({ tv: 'result' }, '', RESULT_HASH);
+  if (v === 'setup') { stopPick(); if (P && P.playing) { stopPlayback(); updatePlayBtn(); } }
+  window.scrollTo(0, 0);
+}
+function backToSetup() {
+  if (location.hash === RESULT_HASH && history.state?.tv === 'result') history.back(); // popstate에서 전환
+  else { if (location.hash === RESULT_HASH) history.replaceState(null, '', location.pathname + location.search); showView('setup'); }
+}
+
+function updateReady() { // 두 입력이 모두 채워졌는지 카드와 실행 버튼에 표시
+  const w = !!src.word || !!area('textW').value.trim(), h = !!area('textH').value.trim();
+  $('cardW').classList.toggle('ready', w);
+  $('cardH').classList.toggle('ready', h);
+  const b = btn('btnRun');
+  b.classList.toggle('dim', !(w && h));
+  b.title = w && h ? '' : !w && !h ? 'Word 원문과 약관 화면을 넣어 주세요' : !w ? 'Word 원문을 넣어 주세요' : '약관 화면을 넣어 주세요';
+  if (w && h) $('setupErr').textContent = '';
+}
 let R: RunState | null = null;
 let P: Play | null = null;
 let curG = -1;
@@ -95,7 +121,8 @@ function paint(S: Side, grp: Int32Array, groups: Group[], side: 'A' | 'B', root:
   for (const [gi, c] of empties) {
     const g = groups[gi], mk = doc.createElement('span');
     mk.className = '__tv-mk __tv-p'; mk.dataset.g = String(gi);
-    mk.textContent = side === 'B' ? '⚠ 누락: ' + g.textA : '⚠ 화면에만 있음: ' + g.textB;
+    const label = (t = '') => t.trim() ? t : '띄어쓰기'; // 공백만 빠지거나 더해진 경우 빈 표시 대신 이름으로
+    mk.textContent = side === 'B' ? '⚠ 누락: ' + label(g.textA) : '⚠ 화면에만 있음: ' + label(g.textB);
     mk.title = side === 'B' ? 'Word 원문에는 있으나 화면에 없는 내용:\n' + g.textA : '화면에는 있으나 Word 원문에 없는 내용:\n' + g.textB;
     if (c > 0 && spans.length) findSpan(spans, c - 1).el.after(mk); else if (spans.length) spans[0].el.before(mk); else root.prepend(mk);
     const arr = marks.get(gi);
@@ -108,12 +135,13 @@ function paint(S: Side, grp: Int32Array, groups: Group[], side: 'A' | 'B', root:
 async function loadDocx(buf: ArrayBuffer, name?: string) {
   try {
     const { root, info } = await parseDocx(buf);
-    src.word = root; src.wordInfo = info; area('textW').value = '';
+    src.word = root; src.wordInfo = info; src.wordName = name || 'docx'; area('textW').value = '';
     setStat('statW', `✓ ${name || 'docx'} — 문단 ${info.paras}개, 표 ${info.tables}개 추출`, 'good');
   } catch (e) {
     src.word = null; src.wordInfo = null;
     setStat('statW', '✗ ' + (e as Error).message, 'err');
   }
+  updateReady();
 }
 
 function bindDrop(dropId: string, fileId: string, onFile: (f: File) => void) {
@@ -189,13 +217,22 @@ async function run(): Promise<RunState | null> {
   stopPlayback();
   const warn = $('warn');
   warn.textContent = '';
+  $('warnCnt').textContent = '';
   const html = area('textH').value;
   const paneA = $('paneA');
-  if (!buildWord(paneA)) { setStat('statW', '✗ Word 원문을 넣어 주세요.', 'err'); return null; }
-  if (!html.trim()) { setStat('statH', '✗ HTML을 넣어 주세요.', 'err'); return null; }
+  const noW = !src.word && !area('textW').value.trim(), noH = !html.trim();
+  if (noW || noH) {
+    if (noW) setStat('statW', '✗ Word 원문을 넣어 주세요.', 'err');
+    if (noH) setStat('statH', '✗ 약관 화면(URL·HTML)을 넣어 주세요.', 'err');
+    $('setupErr').textContent = noW && noH ? 'Word 원문과 약관 화면을 먼저 넣어 주세요.' : noW ? 'Word 원문을 먼저 넣어 주세요.' : '약관 화면을 먼저 넣어 주세요.';
+    showView('setup', false);
+    return null;
+  }
+  buildWord(paneA);
+  $('setupErr').textContent = '';
   R = null;
-  $('summary').classList.remove('hidden');
-  $('result').classList.remove('hidden');
+  showView('result');
+  $('resSrc').innerHTML = `<span><em>원문</em>${esc(src.word ? src.wordName : '붙여넣은 텍스트')}</span><span><em>화면</em>${esc(src.htmlName || '붙여넣은 HTML')}</span>`;
   fitWord();
   const fr = $<HTMLIFrameElement>('paneB'), js = input('oJs').checked;
   let idoc = fr.contentDocument;
@@ -217,20 +254,24 @@ async function run(): Promise<RunState | null> {
     hookFrame(idoc);
   }
   const iwin = fr.contentWindow!;
-  const o: NormOpts = { ignoreWs: input('oWs').checked, unify: input('oUni').checked, ign: new Set([...input('oIgn').value].filter(c => !isWs(c.codePointAt(0)!))) };
+  const o: NormOpts = { ignoreSpace: input('oSp').checked, ignoreBreak: input('oBr').checked, unify: input('oUni').checked, ign: new Set([...input('oIgn').value].filter(c => !isWs(c.codePointAt(0)!))) };
   const sel = input('oSel').value.trim();
+  $('rangeLbl').textContent = sel || '화면 전체';
+  $('rangeLbl').title = sel;
+  btn('btnClearSel').classList.toggle('hidden', !sel);
   let broot: HTMLElement | null = idoc.body;
   if (sel) {
     try { broot = idoc.querySelector<HTMLElement>(sel); } catch { broot = null; }
     if (!broot) {
-      warn.innerHTML = '<div>• 비교 범위 선택자 "' + esc(sel) + '"에 해당하는 요소가 화면에 없습니다. 선택자를 고치거나 비워 주세요.</div>';
-      $('summary').classList.add('hidden'); $('result').classList.add('hidden');
+      $('setupErr').textContent = '비교 범위 선택자 "' + sel + '"에 해당하는 요소가 화면에 없습니다. 비교 규칙에서 선택자를 고치거나 비워 주세요.';
+      (document.querySelector('.opts-card') as HTMLDetailsElement | null)?.setAttribute('open', '');
+      backToSetup();
       return null;
     }
     broot.classList.add('__tv-root');
   }
   const A = collect(paneA, window, false), B = collect(broot, iwin, input('oHid').checked);
-  const SA: Side = { ...A, ...normalize(A.raw, o) }, SB: Side = { ...B, ...normalize(B.raw, o) };
+  const SA: Side = { ...A, ...normalize(A.raw, o, A.brk) }, SB: Side = { ...B, ...normalize(B.raw, o, B.brk) };
   setLive('', '', `비교 중… (Word ${SA.cp.length.toLocaleString()}자 · 화면 ${SB.cp.length.toLocaleString()}자)`, '');
   const D = await computeDiff(SA, SB); // Web Worker — 긴 문서에서도 화면이 멈추지 않음
   if (seq !== runSeq) return null;
@@ -277,13 +318,14 @@ async function run(): Promise<RunState | null> {
   }
   if (ig) W.push(`"무시할 문자" 규칙으로 ${ig}자를 비교에서 제외했습니다(회색 표시).`);
   warn.innerHTML = W.map(w => '<div>• ' + esc(w) + '</div>').join('');
+  $('warnCnt').textContent = W.length ? String(W.length) : '';
 
   paneA.scrollTop = 0;
   startPlay();
   return R;
 }
 
-function setCheck(ok: boolean) { const e = $('sChk'); e.textContent = ok ? '통과' : '실패'; e.style.color = ok ? 'var(--ok)' : 'var(--bad)'; }
+function setCheck(ok: boolean) { const e = $('sChk'); e.textContent = ok ? '자체 검증 통과' : '자체 검증 실패'; e.className = ok ? '' : 'chk-bad'; }
 
 /* ───────────── 실시간 재생: 문장 단위, 양쪽 동기 스크롤 + ✓/✗ 표시 ───────────── */
 const rp = (S: Side, k: number) => k < S.cp.length ? S.ri[k] : S.raw.length;
@@ -364,6 +406,7 @@ function applyEv(e: Ev, live: boolean, bagA: HTMLElement[], bagB: HTMLElement[])
 function setLive(a: string, b: string, st: string, cls: string) {
   $('lvA').innerHTML = a; $('lvB').innerHTML = b;
   const s = $('lvS'); s.textContent = st; s.className = cls || '';
+  $('lvHint').textContent = '';
 }
 
 function unitHtml(S: Side, s: number, e: number, ranges: [number, number][]) { // 문장 텍스트, 불일치 부분은 빨간 표시
@@ -525,9 +568,10 @@ function hideRulers() {
 function updateProgress() {
   const p = P!, n = R!.A.cp.length, pct = n ? Math.floor(p.pa / n * 100) : 100;
   ($('prog').firstChild as HTMLElement).style.width = pct + '%';
-  const v = $('verdict'); v.className = 'run'; v.textContent = `🔍 대조 중 ${pct}%`;
-  $('sEq').textContent = p.eq.toLocaleString(); $('sDf').textContent = p.df + '건 발견';
-  $('lineNo').textContent = `문장 ${p.ui} / ${p.units.length}`;
+  const v = $('verdict'); v.className = 'run'; v.textContent = `대조 중 ${pct}%`;
+  $('sEq').textContent = p.eq.toLocaleString(); $('sDf').textContent = p.df.toLocaleString();
+  $('sDf').parentElement!.classList.toggle('on', p.df > 0);
+  $('lineNo').textContent = `문장 ${p.ui.toLocaleString()} / ${p.units.length.toLocaleString()}`;
 }
 function updatePlayBtn() { btn('btnPlay').textContent = P && P.playing ? '⏸ 일시정지' : '▶ 계속'; }
 
@@ -541,6 +585,7 @@ function startPlay() {
   btn('btnPrev').disabled = btn('btnNext').disabled = true;
   $('paneA').scrollTop = 0;
   r.idoc.defaultView?.scrollTo(0, 0);
+  $('summary').classList.remove('done');
   updatePlayBtn(); updateProgress(); setLive('', '', '준비', '');
   P.timer = window.setTimeout(tick, 700);
 }
@@ -563,9 +608,9 @@ function tick() { // 한 번에 한 문장
   log.append(d);
   if (!log.matches(':hover')) d.scrollIntoView({ block: 'nearest' });
   $('logCnt').textContent = String(p.ui);
-  setLive(c.a, c.b, bad ? `✗ 문장 ${p.ui} 불일치 ${bad}건 (${c.gs.map(g => NM[g.type!]).join('·')})` : `✓ 문장 ${p.ui} 일치 (${c.na}자)`, bad ? 'bad' : 'ok');
+  setLive(c.a, c.b, bad ? `문장 ${p.ui} · 불일치 ${bad}건 (${c.gs.map(g => NM[g.type!]).join('·')})` : `문장 ${p.ui} · 일치`, bad ? 'bad' : 'ok');
   follow(base >= 300); updateProgress();
-  if (bad && input('oStop').checked) { p.playing = false; updatePlayBtn(); $('lvS').textContent += ' — 확인 후 ▶ 계속'; return; }
+  if (bad && input('oStop').checked) { p.playing = false; updatePlayBtn(); $('lvHint').textContent = '확인했으면 “▶ 계속”을 눌러 주세요.'; return; }
   const ms = base < 150 ? base : base * Math.min(3, Math.max(.6, c.na / 35)); // 긴 문장은 더 오래 보여줌
   p.timer = window.setTimeout(tick, bad ? Math.max(ms, 1500) : ms);
 }
@@ -587,24 +632,27 @@ function skipToEnd() { // 남은 문장을 한꺼번에 처리 — 기록·표�
 function finish() {
   const p = P!, { A, D } = R!;
   clearTimeout(p.timer); clearNow(); hideRulers(); p.done = true; p.playing = false;
+  $('summary').classList.add('done');
   // 재생 중 센 글자 수·문장별 직접 비교가 모두 비교 엔진 결과와 맞아야 통과
   const ok = D.selfCheck && !p.inconsistent && p.eq === D.eq && p.df === D.groups.length && p.ia === R!.spA.length && p.ib === R!.spB.length;
   const pass = ok && D.identical, v = $('verdict'), cntT = (t: GroupType) => D.groups.filter(g => g.type === t).length;
   const badU = p.units.filter(u => u.c && u.c.gs.length).length;
   v.className = pass ? 'pass' : 'fail';
-  v.textContent = !ok ? '⚠ 내부 검증 실패 — 결과를 신뢰하지 마세요' : pass ? '✅ 100% 일치' : `❌ 불일치 ${D.groups.length}건`;
+  v.textContent = !ok ? '내부 검증 실패' : pass ? '✓ 모두 일치' : `불일치 ${D.groups.length}건`;
   setCheck(ok);
   ($('prog').firstChild as HTMLElement).style.width = '100%';
-  $('lineNo').textContent = `문장 ${p.units.length}개 대조 완료 (불일치 문장 ${badU})`;
+  $('lineNo').textContent = `문장 ${p.units.length.toLocaleString()}개 완료`;
   $('sEq').textContent = p.eq.toLocaleString();
-  $('sDf').textContent = D.groups.length ? `누락 ${cntT('miss')} · 추가 ${cntT('add')} · 변경 ${cntT('chg')}` : '0';
+  $('sDf').textContent = D.groups.length.toLocaleString();
+  $('sDf').parentElement!.classList.toggle('on', D.groups.length > 0);
   btn('btnPrev').disabled = btn('btnNext').disabled = !D.groups.length;
   btn('btnPlay').disabled = btn('btnSkip').disabled = true;
   btn('btnPlay').textContent = '✔ 완료';
   for (const it of R!.items) it.classList.remove('hidden');
   $('listCnt').textContent = D.groups.length ? String(D.groups.length) : '';
   if (!D.groups.length) $('list').innerHTML = '<div class="none">불일치 없음<br><span style="font-weight:400;color:var(--sub)">비교 대상 ' + A.cp.length.toLocaleString() + '자가 모두 일치합니다.</span></div>';
-  setLive('', '', pass ? `✓ 대조 완료 — 문장 ${p.units.length}개 모두 일치` : ok ? `✗ 대조 완료 — 불일치 ${D.groups.length}건 (문장 ${badU}개)` : '⚠ 내부 검증 실패', pass ? 'ok' : 'bad');
+  setLive('', '', pass ? `대조 완료 · 문장 ${p.units.length}개 모두 일치` : ok ? `대조 완료 · 문장 ${badU}개에서 불일치` : '내부 검증 실패 — 결과를 신뢰하지 마세요', pass ? 'ok' : 'bad');
+  if (ok && !pass) $('lvHint').textContent = `누락 ${cntT('miss')} · 추가 ${cntT('add')} · 변경 ${cntT('chg')} — ‹ › 로 하나씩 볼 수 있어요.`;
 }
 
 function flash(el: HTMLElement) { el.scrollIntoView({ block: 'center' }); el.classList.add('__tv-fl'); setTimeout(() => el.classList.remove('__tv-fl'), 1300); }
@@ -644,6 +692,7 @@ async function loadUrl() {
     const r = await fetch('/api/proxy?url=' + encodeURIComponent(url) + (input('oInsecure').checked ? '&insecure=1' : ''), { cache: 'no-store' });
     if (!r.ok) throw new Error(await r.text());
     final = decodeURIComponent(r.headers.get('X-Final-Url') || encodeURIComponent(url));
+    src.htmlName = final;
     html = decodeHtml(await r.arrayBuffer(), r.headers.get('X-Charset'));
   } catch (e) {
     setStat('statH', '✗ ' + (e as Error).message, 'err');
@@ -656,6 +705,7 @@ async function loadUrl() {
   const base = '<base href="' + final.replace(/"/g, '&quot;') + '">';
   html = /<head[^>]*>/i.test(html) ? html.replace(/<head[^>]*>/i, m => m + base) : base + html;
   area('textH').value = html;
+  updateReady();
   const tmp = new DOMParser().parseFromString(html, 'text/html');
   tmp.querySelectorAll('script,style,noscript,template').forEach(e => e.remove());
   const textLen = (tmp.body?.textContent ?? '').replace(/\s+/g, '').length, scripts = (html.match(/<script\b/gi) || []).length;
@@ -685,11 +735,11 @@ function stopPick() {
   d.removeEventListener('click', picker.click, true);
   d.querySelectorAll('.__tv-hov').forEach(e => e.classList.remove('__tv-hov'));
   picker = null;
-  const b = btn('btnPick'); b.classList.remove('picking'); b.textContent = '🎯 화면에서 범위 클릭';
+  const b = btn('btnPick'); b.classList.remove('picking'); b.textContent = '🎯 범위 클릭';
 }
 function startPick() {
   if (picker) return stopPick();
-  if (!R) { $('warn').innerHTML = '<div>• 먼저 "검증 실행"을 눌러 화면을 띄운 뒤, 이 버튼을 누르고 화면에서 약관 영역을 클릭하세요.</div>'; return; }
+  if (!R) return;
   if (P && P.playing) { P.playing = false; clearTimeout(P.timer); updatePlayBtn(); }
   const d = R.idoc;
   let cur: Element | null = null;
@@ -711,11 +761,11 @@ function startPick() {
   d.addEventListener('mouseover', over, true);
   d.addEventListener('click', click, true);
   picker = { doc: d, over, click };
-  const b = btn('btnPick'); b.classList.add('picking'); b.textContent = '취소 (화면에서 약관 영역을 클릭하세요)';
+  const b = btn('btnPick'); b.classList.add('picking'); b.textContent = '취소 — 화면에서 약관 영역을 클릭';
 }
 
 function loadSample() {
-  src.word = null; src.wordInfo = null;
+  src.word = null; src.wordInfo = null; src.htmlName = '예시 HTML';
   area('textW').value = ['아모레퍼시픽 상품 후원방문판매 거래약정서', '(직영점 판매원)', '3. 약정기간\t2027년 1월 1일 부터 2027년 6월 30일 까지',
     '② 상품납품\t• 납품방법: 영업장 배송 등\t본사가 소비자에게 직배송', '[붙임7]\t개인정보 수집·이용 등 동의서',
     '[붙임8-2]\t개인정보 처리업무위탁 합의서 (위탁자: 판매원, 수탁자: ㈜아모레퍼시픽)', '[붙임9]\t윤리서약서',
@@ -732,10 +782,10 @@ function loadSample() {
 </ul>
 <p>약정 당사자는 위와 같이 "이 약정"을 체결하고, 약정서 2부를 작성하여 각각 기(서)명 날인(전자서명 포함)한 후 보관합니다.</p>`;
   setStat('statW', '예시 원문을 불러왔습니다.'); setStat('statH', '예시 HTML을 불러왔습니다.');
-  runAndScroll();
+  updateReady();
+  run();
 }
 
-function runAndScroll() { run().then(r => { if (r) $('summary').scrollIntoView({ behavior: 'smooth' }); }); }
 const rerun = () => { if (R) run(); };
 
 /* ───────────── 연결 ───────────── */
@@ -751,10 +801,32 @@ export function mountVerifier(): () => void {
     if (!/\.docx$/i.test(f.name)) { setStat('statW', '✗ .docx 파일만 지원합니다. (.doc/.hwp는 Word에서 .docx로 저장하거나 본문을 붙여넣어 주세요)', 'err'); return; }
     await loadDocx(await f.arrayBuffer(), f.name);
   });
-  bindDrop('dropH', 'fileH', async f => { area('textH').value = await f.text(); setStat('statH', `✓ ${f.name} 불러옴`, 'good'); });
+  bindDrop('dropH', 'fileH', async f => { area('textH').value = await f.text(); src.htmlName = f.name; setStat('statH', `✓ ${f.name} 불러옴`, 'good'); updateReady(); });
   area('textW').addEventListener('input', () => {
-    if (area('textW').value.trim()) { src.word = null; src.wordInfo = null; setStat('statW', '붙여넣은 텍스트를 원문으로 사용합니다.'); }
+    if (area('textW').value.trim()) { src.word = null; src.wordInfo = null; setStat('statW', '✓ 붙여넣은 텍스트를 원문으로 사용합니다.', 'good'); }
+    updateReady();
   }, { signal });
+  area('textH').addEventListener('input', () => {
+    src.htmlName = '붙여넣은 HTML';
+    setStat('statH', area('textH').value.trim() ? '✓ 붙여넣은 HTML을 화면으로 사용합니다.' : '', 'good');
+    updateReady();
+  }, { signal });
+
+  // 결과 화면은 히스토리 한 칸 — 브라우저 뒤로 가기로 입력 화면 복귀
+  if (location.hash === RESULT_HASH) history.replaceState(null, '', location.pathname + location.search); // 새로고침하면 입력값이 없으므로 입력 화면부터
+  window.addEventListener('popstate', () => {
+    if (location.hash === RESULT_HASH && R) showView('result', false);
+    else showView('setup', false);
+  }, { signal });
+  btn('btnBack').onclick = backToSetup;
+  const foldWord = (fold: boolean) => { // Word 원문 접기/펼치기 — 화면 패널이 그만큼 넓어짐
+    $('result').classList.toggle('wfold', fold);
+    requestAnimationFrame(() => { fitWord(); placeBadges(); placeRulerB(); if (P && !P.done && P.now.length) follow(false); });
+  };
+  btn('btnWFold').onclick = () => foldWord(true);
+  btn('btnWOpen').onclick = () => foldWord(false);
+  btn('btnClearSel').onclick = () => { input('oSel').value = ''; run(); };
+  updateReady();
 
   let raf = 0;
   window.addEventListener('resize', () => { cancelAnimationFrame(raf); raf = requestAnimationFrame(() => { fitWord(); placeBadges(); }); }, { signal });
@@ -779,10 +851,10 @@ export function mountVerifier(): () => void {
     $('logWrap').classList.toggle('hidden', t.dataset.t !== 'log');
     $('list').classList.toggle('hidden', t.dataset.t !== 'list');
   };
-  btn('btnRun').onclick = runAndScroll;
+  btn('btnRun').onclick = () => { run(); };
   btn('btnPrev').onclick = () => go(curG - 1);
   btn('btnNext').onclick = () => go(curG + 1);
-  for (const id of ['oWs', 'oUni', 'oNum', 'oHid', 'oIgn', 'oSel', 'oJs']) input(id).onchange = rerun;
+  input('oJs').onchange = rerun; // 나머지 비교 규칙은 입력 화면에 있으므로 다음 "검증 실행" 때 적용
   btn('btnUrl').onclick = loadUrl;
   input('urlH').addEventListener('keydown', e => { if (e.key === 'Enter') loadUrl(); }, { signal });
   btn('btnReload').onclick = () => { forceReload = true; if (area('textH').value.trim()) run(); };
