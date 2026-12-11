@@ -492,16 +492,15 @@ async function runCore(): Promise<RunState | null> {
   $('rangeLbl').textContent = sel || '화면 전체';
   $('rangeLbl').title = sel;
   btn('btnClearSel').classList.toggle('hidden', !sel);
-  let broot: HTMLElement | null = idoc.body;
+  let broot: HTMLElement = idoc.body, selMissing = false;
   if (sel) {
-    try { broot = idoc.querySelector<HTMLElement>(sel); } catch { broot = null; }
-    if (!broot) {
-      $('setupErr').textContent = '비교 범위 선택자 "' + sel + '"에 해당하는 요소가 화면에 없습니다. 비교 규칙에서 선택자를 고치거나 비워 주세요.';
-      (document.querySelector('.opts-card') as HTMLDetailsElement | null)?.setAttribute('open', '');
-      backToSetup();
-      return null;
+    let found: HTMLElement | null = null;
+    try { found = idoc.querySelector<HTMLElement>(sel); } catch { found = null; }
+    if (found) { broot = found; broot.classList.add('__tv-root'); }
+    else { // 팝업 안 약관처럼 스크립트로 그려지는 영역은 다시 불러오면 없을 수 있다 → 화면 전체로 대조하고 알린다
+      selMissing = true;
+      $('rangeLbl').textContent = '화면 전체 (지정 범위 없음)';
     }
-    broot.classList.add('__tv-root');
   }
   const [pseudoN, pseudoSkip] = materializePseudo(broot, iwin);
   const B = collect(broot, iwin, input('oHid').checked), SB: Side = { ...B, ...normalize(B.raw, o, B.brk) };
@@ -593,6 +592,7 @@ async function runCore(): Promise<RunState | null> {
     if (inf.footnotes) W.push(`각주 ${inf.footnotes}개는 비교 대상에 포함되지 않습니다.`);
     W.push('머리글·바닥글은 비교하지 않습니다. 변경 내용 추적으로 삭제된 글자는 제외하고 삽입된 글자는 포함합니다.');
   }
+  if (selMissing) W.push(`비교 범위 "${sel}"에 해당하는 요소를 화면에서 찾지 못해 화면 전체로 대조했습니다. 팝업 안의 약관이라면 팝업을 연 뒤 🎯 범위 클릭으로 다시 지정해 주세요.`);
   if (pseudoN) W.push(`화면의 목록 번호·CSS로 붙인 글자 ${pseudoN}개(예: <ol>의 "1.", ::before의 "※")를 글자로 포함해 비교했습니다.`);
   if (pseudoSkip) W.push(`화면의 CSS 글자 ${pseudoSkip}개는 글자를 확정할 수 없어(사용자 정의 번호 모양 등) 비교에서 빠졌습니다. 번호가 다르게 보이면 직접 확인해 주세요.`);
   if (ig) W.push(`"무시할 문자" 규칙으로 ${ig}자를 비교에서 제외했습니다(회색 표시).`);
@@ -1198,20 +1198,36 @@ function setScreenHtml(html: string, final: string, note = '', captured = false)
   if (!captured && textLen < 300 && scripts) setStat('statH', `⚠ 불러왔지만 본문 글자가 약 ${textLen}자뿐입니다. 약관이 안 보인다면 자바스크립트로 내용을 그리거나 로그인이 필요한 페이지입니다. 그때는 실제 브라우저에서 약관을 띄운 뒤 개발자도구 → 약관 영역 → Copy outerHTML 해서 아래에 붙여넣어 주세요.`, 'err');
 }
 
-const TV_CLASSES = ['__tv-ok', '__tv-df', '__tv-ig', '__tv-mk'];
+const TV_CLASSES = ['__tv-ok', '__tv-df', '__tv-ig', '__tv-mk', '__tv-pseudo']; // 대조 표시용으로 끼워 넣은 요소
 const climb = (el: Element | null) => { while (el && el.classList && TV_CLASSES.some(c => el!.classList.contains(c))) el = el.parentElement; return el; };
-function cssPath(start: Element) {
-  let el = climb(start);
+/**
+ * 요소를 가리키는 CSS 선택자. 대조 표시를 걷어 낸(unpaint) 원래 DOM에서 불러야 한다:
+ * 표시 중에는 끼워 넣은 요소와 상태 클래스(__tv-root 등)가 섞여 nth-of-type 순번이 어긋난다.
+ */
+function cssPath(target: Element) {
+  const doc = target.ownerDocument;
+  let el: Element | null = target;
   const parts: string[] = [];
   while (el && el.nodeType === 1 && el.localName !== 'body' && el.localName !== 'html') {
-    if (el.id && /^[A-Za-z][\w-]*$/.test(el.id) && el.ownerDocument.querySelectorAll('#' + el.id).length === 1) { parts.unshift('#' + el.id); break; }
-    let s = el.localName;
-    const me = el, sib = [...(el.parentElement?.children ?? [])].filter(c => c.localName === me.localName && !/__tv-/.test(c.className || ''));
+    if (el.id) {
+      const idSel = '#' + CSS.escape(el.id);
+      if (doc.querySelectorAll(idSel).length === 1) { parts.unshift(idSel); break; }
+    }
+    let s = CSS.escape(el.localName);
+    const me = el, sib = [...(el.parentElement?.children ?? [])].filter(c => c.localName === me.localName);
     if (sib.length > 1) s += `:nth-of-type(${sib.indexOf(el) + 1})`;
     parts.unshift(s);
     el = el.parentElement;
   }
-  return parts.join(' > ') || 'body';
+  const sel = parts.join(' > ') || 'body';
+  try { if (doc.querySelector(sel) === target) return sel; } catch { /* 아래 대체 경로 */ }
+  // id를 쓴 경로가 다른 요소를 가리키면(예: 같은 id가 스크립트로 바뀜) 순번만으로 다시 만든다
+  const full: string[] = [];
+  for (let e: Element | null = target; e && e.localName !== 'body' && e.localName !== 'html'; e = e.parentElement) {
+    const idx = [...(e.parentElement?.children ?? [])].filter(c => c.localName === e!.localName).indexOf(e) + 1;
+    full.unshift(`${CSS.escape(e.localName)}:nth-of-type(${idx})`);
+  }
+  return full.length ? 'body > ' + full.join(' > ') : 'body';
 }
 function stopPick() {
   if (!picker) return;
@@ -1240,6 +1256,7 @@ function startPick() {
     const target = cur;
     stopPick();
     if (!target) return;
+    unpaint(d); // 대조 표시를 걷어 낸 원래 DOM 기준으로 선택자를 만든다
     input('oSel').value = cssPath(target);
     run();
   };
@@ -1251,21 +1268,21 @@ function startPick() {
 
 function loadSample() {
   src.word = null; src.wordInfo = null; src.htmlName = '예시 HTML';
-  area('textW').value = ['아모레퍼시픽 상품 후원방문판매 거래약정서', '(직영점 판매원)', '3. 약정기간\t2027년 1월 1일 부터 2027년 6월 30일 까지',
-    '② 상품납품\t• 납품방법: 영업장 배송 등\t본사가 소비자에게 직배송', '[붙임7]\t개인정보 수집·이용 등 동의서',
-    '[붙임8-2]\t개인정보 처리업무위탁 합의서 (위탁자: 판매원, 수탁자: ㈜아모레퍼시픽)', '[붙임9]\t윤리서약서',
-    '약정 당사자는 위와 같이 “이 약정”을 체결하고, 약정서 2부를 작성하여 각각 기(서)명 날인(전자서명 포함)한 후 1부씩 보관합니다.'].join('\n');
-  area('textH').value = `<h3 style="text-align:center">아모레퍼시픽 상품 후원방문판매 거래약정서<br><small>(직영점 판매원)</small></h3>
+  area('textW').value = ['모아마켓 판매자 입점 계약서', '(온라인 스토어)', '3. 계약기간\t2027년 1월 1일 부터 2027년 6월 30일 까지',
+    '② 상품배송\t• 배송방법: 택배 발송 등\t판매자가 구매자에게 직배송', '[붙임7]\t개인정보 수집·이용 등 동의서',
+    '[붙임8-2]\t개인정보 처리업무위탁 합의서 (위탁자: 판매자, 수탁자: ㈜모아마켓)', '[붙임9]\t공정거래 서약서',
+    '계약 당사자는 위와 같이 “이 계약”을 체결하고, 계약서 2부를 작성하여 각각 기(서)명 날인(전자서명 포함)한 후 1부씩 보관합니다.'].join('\n');
+  area('textH').value = `<h3 style="text-align:center">모아마켓 판매자 입점 계약서<br><small>(온라인 스토어)</small></h3>
 <table>
- <tr><th>3. 약정기간</th><td colspan="2">2027년 1월 1일부터 2027년 6월 31일까지</td></tr>
- <tr><th>② 상품납품</th><td>* 납품방법: 영업장 배송 등</td><td>본사가 소비자에게 직배송</td></tr>
+ <tr><th>3. 계약기간</th><td colspan="2">2027년 1월 1일부터 2027년 6월 31일까지</td></tr>
+ <tr><th>② 상품배송</th><td>* 배송방법: 택배 발송 등</td><td>판매자가 구매자에게 직배송</td></tr>
 </table>
 <ul style="list-style:none;padding:0">
  <li>[붙임7]개인정보 수집ㆍ이용 등 동의서</li>
- <li>[붙임8-2]개인정보 처리업무위탁 합의서 (위탁자: 판매원, 수탁자: 대표)</li>
- <li>[붙임9]윤리서약서 (필수)</li>
+ <li>[붙임8-2]개인정보 처리업무위탁 합의서 (위탁자: 판매자, 수탁자: 대표)</li>
+ <li>[붙임9]공정거래 서약서 (필수)</li>
 </ul>
-<p>약정 당사자는 위와 같이 "이 약정"을 체결하고, 약정서 2부를 작성하여 각각 기(서)명 날인(전자서명 포함)한 후 보관합니다.</p>`;
+<p>계약 당사자는 위와 같이 "이 계약"을 체결하고, 계약서 2부를 작성하여 각각 기(서)명 날인(전자서명 포함)한 후 보관합니다.</p>`;
   setStat('statW', '예시 원문을 불러왔습니다.'); setStat('statH', '예시 HTML을 불러왔습니다.');
   updateReady();
   run();
